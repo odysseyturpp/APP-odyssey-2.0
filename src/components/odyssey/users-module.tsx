@@ -68,7 +68,6 @@ export interface UsersModuleProps {
 
 const PERFIS_FILTRO: PerfilUsuario[] = ['ADMINISTRADOR'];
 
-const PERFIS_GERENCIAVEIS: PerfilUsuario[] = ['ADMINISTRADOR'];
 
 function isFullAccessProfile(_perfil: PerfilUsuario): boolean { return true; }
 
