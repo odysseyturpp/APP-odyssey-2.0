@@ -90,7 +90,16 @@ async function runTests(): Promise<void> {
 
   // 2. Shell Administrativo: filtro RBAC de menu para PROPRIETARIO_MASTER vs OPERACIONAL
   const masterUser = makeUser('PROPRIETARIO_MASTER', ['*']);
-  const opUser = makeUser('OPERACIONAL', ['*']);
+  const opUser = makeUser('OPERACIONAL', [
+    'excursoes:ler',
+    'excursoes:escrever',
+    'reservas:ler',
+    'reservas:escrever',
+    'passageiros:ler',
+    'passageiros:escrever',
+    'clientes:ler',
+    'clientes:escrever',
+  ]);
 
   const masterNavHtml = renderToStaticMarkup(
     React.createElement(AdministrationShell, {
