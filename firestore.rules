@@ -2265,7 +2265,7 @@ service cloud.firestore {
         isValidConfiguracao(incoming()) &&
         incoming().id == configId &&
         incoming().updatedAt == request.time;
-      allow delete: if isActiveMember();
+      allow delete: if isActiveMember() && configId != 'cfg_bootstrap_seed';
     }
 
     match /auditoria/{auditId} {
