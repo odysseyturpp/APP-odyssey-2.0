@@ -716,7 +716,6 @@ export function UsersModule({
                       (customDiff.conceder.length > 0 ||
                         customDiff.revogar.length > 0);
                     const isSelf = user.id === item.id;
-                    const isMasterRow = item.perfil === 'PROPRIETARIO_MASTER';
                     const canEditRow = true;
                     const canResetRow = true;
                     const canToggleStatusRow = true;
@@ -850,7 +849,6 @@ export function UsersModule({
                 );
                 const fullAccess = isFullAccessProfile(item.perfil);
                 const isSelf = user.id === item.id;
-                const isMasterRow = item.perfil === 'PROPRIETARIO_MASTER';
                 const canEditRow = !isMasterRow || (isOwner && isSelf);
                 const canResetRow = !isMasterRow || (isOwner && isSelf);
                 const canToggleStatusRow = !isMasterRow;
