@@ -85,8 +85,10 @@ export function calcularViabilidadeExcursao(
   const precoAtualCent = safeIntCent(input.precoAtualCent);
   const capacidadeTotal = Math.max(1, safeIntQty(input.capacidadeTotal));
   const metaMinima = Math.min(capacidadeTotal, Math.max(1, safeIntQty(input.metaMinima || 1)));
-  const ocupacaoConsiderada = safeIntQty(input.ocupacaoSimulada);
-  const baseDivisorPax = ocupacaoConsiderada > 0 ? ocupacaoConsiderada : metaMinima;
+  // O preço sugerido deve ser viável já na quantidade mínima definida para a excursão.
+  // A ocupação simulada altera receita/lucro do cenário, mas não pode baratear o preço-base.
+  const ocupacaoConsiderada = Math.min(capacidadeTotal, safeIntQty(input.ocupacaoSimulada));
+  const baseDivisorPax = metaMinima;
   const taxa = Number.isFinite(input.taxaPercent) ? Number(input.taxaPercent) : 20;
 
   const custoFixoUnitarioCent = Math.round(custosFixosCent / baseDivisorPax);

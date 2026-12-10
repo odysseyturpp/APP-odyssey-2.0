@@ -1118,9 +1118,23 @@ async function runTests(): Promise<void> {
       modo: 'MARKUP',
       taxaPercent: 50,
     });
-    // Custo unitário em 20 pax = (400000/20) + 10000 = 30000 (R$ 300,00). +50% markup = 45000 (R$ 450,00)
-    assertEqual(resMarkup.custoTotalUnitarioCent, 30000, 'Custo total unitário em 20 pax');
+    // O preço-base usa a meta mínima (20 pax), independentemente da ocupação simulada.
+    assertEqual(resMarkup.custoTotalUnitarioCent, 30000, 'Custo total unitário calculado pela meta mínima');
     assertEqual(resMarkup.precoSugeridoCent, 45000, 'Preço sugerido com 50% markup = R$ 450,00');
+
+    const resOcupacaoMaior = calcularViabilidadeExcursao({
+      custosFixosCent: 400000,
+      custoVariavelUnitarioCent: 10000,
+      precoAtualCent: 35000,
+      capacidadeTotal: 40,
+      metaMinima: 20,
+      ocupacaoSimulada: 30,
+      modo: 'MARKUP',
+      taxaPercent: 50,
+    });
+    assertEqual(resOcupacaoMaior.custoTotalUnitarioCent, 30000, 'Ocupação simulada maior não reduz o preço-base');
+    assertEqual(resOcupacaoMaior.precoSugeridoCent, 45000, 'Preço sugerido permanece viável na meta mínima');
+    assertEqual(resOcupacaoMaior.custoTotalNaOcupacaoCent, 700000, 'Custo total do cenário usa ocupação simulada');
     assertEqual(resMarkup.pontoEquilibrioAtual, 16, 'Break-even: ceil(400000 / 25000) = 16 pax');
     assertEqual(resMarkup.comparativos.length, 4, 'Gera 4 cenários comparativos');
 
