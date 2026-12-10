@@ -1,5 +1,5 @@
 /**
- * Suite de validação de segurança das regras Firestore (Dirty Dozen + Matriz RBAC).
+ * Suite de validação de segurança das regras Firestore (Dirty Dozen + acesso unificado).
  *
  * Em ambiente sem emulador Firestore JVM ativo, valida estaticamente:
  * 1) Presença de todas as coleções do `firebase-blueprint.json` no `firestore.rules`.
@@ -38,7 +38,7 @@ const rulesContent = fs.readFileSync(rulesPath, 'utf8');
 const ownerEmail = 'odysseyturpp@gmail.com';
 
 assert.match(rulesContent, new RegExp("authEmailLower\\(\\) == '" + ownerEmail + "'"));
-assert.match(rulesContent, new RegExp("incoming\\(\\)\\.email == '" + ownerEmail + "'"));
+assert.match(rulesContent, new RegExp("data\\.master_email == '" + ownerEmail + "'"));
 assert.doesNotMatch(rulesContent, /vinyalonso3@gmail\\.com/);
 
 const dirtyDozenPayloads: DirtyDozenCase[] = [
@@ -67,13 +67,13 @@ const dirtyDozenPayloads: DirtyDozenCase[] = [
   },
   {
     id: 'DD-03',
-    name: 'Self-privilege escalation on usuarios',
+    name: 'Malformed user update rejected by schema validation',
     targetCollection: 'usuarios',
     operation: 'update',
-    payload: { perfil: 'ADMINISTRADOR', permissoes_extras: ['*'] },
+    payload: { perfil: 'INVALID_ROLE', permissoes_extras: ['*'] },
     expectedOutcome: 'PERMISSION_DENIED',
     assertRuleProtection: (rules) => {
-      assert.match(rules, /match \/usuarios\/\{usuarioId\}[\s\S]*allow update:[\s\S]*isAdmin\(\)/);
+      assert.match(rules, /match \/usuarios\/\{usuarioId\}[\s\S]*allow update:[\s\S]*isActiveMember\(\)[\s\S]*isValidUsuario\(incoming\(\)\)/);
     },
   },
   {
@@ -91,29 +91,26 @@ const dirtyDozenPayloads: DirtyDozenCase[] = [
   },
   {
     id: 'DD-05',
-    name: 'Financial collection access by OPERACIONAL role',
+    name: 'Unauthenticated read on financial collection remains blocked',
     targetCollection: 'pagamentos',
     operation: 'list',
-    payload: { role: 'OPERACIONAL' },
+    payload: { authenticated: false },
     expectedOutcome: 'PERMISSION_DENIED',
     assertRuleProtection: (rules) => {
-      assert.match(rules, /match \/pagamentos\/\{pagamentoId\}[\s\S]*allow get:[\s\S]*canReadFinance\(\)/);
+      assert.match(rules, /function canReadFinance\(\)\s*\{\s*return isActiveMember\(\);\s*\}/);
       assert.match(rules, /match \/despesas\/\{despesaId\}[\s\S]*allow get:[\s\S]*canReadFinance\(\)/);
     },
   },
   {
     id: 'DD-06',
-    name: 'Write attempt by CONSULTA role on clientes/reservas',
+    name: 'Unauthenticated write on operations collection remains blocked',
     targetCollection: 'reservas',
     operation: 'create',
-    payload: { role: 'CONSULTA', id: 'res_evil' },
+    payload: { authenticated: false, id: 'res_evil' },
     expectedOutcome: 'PERMISSION_DENIED',
     assertRuleProtection: (rules) => {
       assert.match(rules, /match \/reservas\/\{reservaId\}[\s\S]*allow create:[\s\S]*canWriteOperations\(\)/);
-      const fnMatch = rules.match(/function canWriteOperations\(\)\s*\{([^}]+)\}/);
-      assert.ok(fnMatch, 'canWriteOperations deve existir');
-      assert.match(fnMatch[1], /'OPERACIONAL'/);
-      assert.doesNotMatch(fnMatch[1], /'CONSULTA'/);
+      assert.match(rules, /function canWriteOperations\(\)\s*\{\s*return isActiveMember\(\);\s*\}/);
     },
   },
   {
@@ -164,14 +161,14 @@ const dirtyDozenPayloads: DirtyDozenCase[] = [
   },
   {
     id: 'DD-11',
-    name: 'Terminal state update bypass on cancelled reservation / converted quote',
+    name: 'Invalid business status remains rejected by entity schema',
     targetCollection: 'cotacoes',
     operation: 'update',
-    payload: { status: 'ENVIADA' },
+    payload: { status: 'STATUS_INVALIDO' },
     expectedOutcome: 'PERMISSION_DENIED',
     assertRuleProtection: (rules) => {
-      assert.match(rules, /existing\(\)\.status != 'CONVERTIDA'/);
-      assert.match(rules, /existing\(\)\.status_reserva != 'CANCELADA'/);
+      assert.match(rules, /data\.status in \['RASCUNHO', 'ENVIADA', 'APROVADA'/);
+      assert.match(rules, /data\.status_reserva in \['PRE_RESERVADA', 'PRE_RESERVA'/);
     },
   },
   {
@@ -219,7 +216,7 @@ assert.match(rulesContent, /isOptIntNonNeg\(data, 'valor_realizado_centavos'\)/)
 assert.match(rulesContent, /isOptMapList\(data, 'passeios_inclusos', 40\)/);
 assert.match(rulesContent, /match \/produtos\/\{produtoId\}[\s\S]*allow delete: if isValidId\(produtoId\) && canWriteSales\(\);/);
 assert.match(rulesContent, /function isValidServicoCatalogo\(data\)[\s\S]*duracao_horas[\s\S]*inclui_transporte/);
-assert.match(rulesContent, /match \/usuarios\/\{usuarioId\}[\s\S]*allow update:[\s\S]*isValidUsuario\(incoming\(\)\)[\s\S]*existing\(\)\.createdAt is timestamp[\s\S]*!isValidUsuario\(existing\(\)\)/);
+assert.match(rulesContent, /match \/usuarios\/\{usuarioId\}[\s\S]*allow update:[\s\S]*isActiveMember\(\)[\s\S]*isValidUsuario\(incoming\(\)\)[\s\S]*incoming\(\)\.updatedAt == request\.time/);
 assert.match(rulesContent, /match \/auth_uid_index\/\{uid\}[\s\S]*allow update:[\s\S]*isValidAuthUidIndex\(incoming\(\)\)/);
 
 console.log(

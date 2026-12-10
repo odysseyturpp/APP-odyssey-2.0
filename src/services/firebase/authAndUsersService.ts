@@ -8,7 +8,6 @@ import {
   PERMISSOES_POR_PERFIL,
   deriveUsernameFromEmail,
   isRestrictedFinanceOrAuditPermission,
-  parseCustomPermissions,
   resolveEffectivePermissions,
   validateAuthorizedEmail,
   validateUsernameFormat,
@@ -343,17 +342,13 @@ function buildUsuarioLoginAndRepairPatch(
 }
 
 function docToAuthUsuario(doc: UsuarioFirestoreDoc): AuthUsuario {
-  const permissoes = resolveEffectivePermissions(
-    doc.perfil,
-    doc.permissoes_customizadas_json
-  );
   return {
     id: doc.id,
     nome_completo: doc.nome_completo,
     username: doc.username,
     email: doc.email,
-    perfil: doc.perfil,
-    permissoes,
+    perfil: 'ADMINISTRADOR',
+    permissoes: ['*'],
   };
 }
 
@@ -363,8 +358,8 @@ function docToUsuarioSistema(doc: UsuarioFirestoreDoc): UsuarioSistema {
     nome_completo: doc.nome_completo,
     username: doc.username,
     email: doc.email,
-    perfil: doc.perfil,
-    permissoes_customizadas_json: doc.permissoes_customizadas_json || '{}',
+    perfil: 'ADMINISTRADOR',
+    permissoes_customizadas_json: '{}',
     ultimo_login_em: doc.ultimo_login_em || '',
     firebase_vinculado: Boolean(doc.firebase_uid),
     sessoes_invalidas_antes_em: doc.sessoes_invalidas_antes_em || '',
@@ -692,31 +687,33 @@ export async function resolveAuthUsuarioFromStore(
     userDoc = byEmail[0] ?? null;
   }
 
-  if (userDoc) {
-    if (normalizeEmail(userDoc.email) !== email) {
-      return null;
-    }
-    if (userDoc.perfil === 'PROPRIETARIO_MASTER') {
-      if (email !== MASTER_OWNER_EMAIL) {
-        return null;
-      }
-      const lockDoc = await store.getDoc<MasterBootstrapLockDoc>(
-        'sistema_bootstrap',
-        'master_lock'
+  if (userDoc && normalizeEmail(userDoc.email) !== email) {
+    return null;
+  }
+
+  // O bloqueio protege o UID da conta proprietária por identidade autenticada,
+  // não por perfil de negócio. A conta continua com o mesmo acesso que os demais.
+  if (email === MASTER_OWNER_EMAIL) {
+    const lockDoc = await store.getDoc<MasterBootstrapLockDoc>(
+      'sistema_bootstrap',
+      'master_lock'
+    );
+    if (lockDoc && lockDoc.master_uid !== uid) {
+      throw new OdysseyServiceError(
+        'MASTER_JA_INICIALIZADO',
+        'A conta proprietária já está vinculada a outro UID do Firebase Authentication.'
       );
-      if (lockDoc) {
-        if (lockDoc.master_uid !== uid) {
-          throw new OdysseyServiceError(
-            'MASTER_JA_INICIALIZADO',
-            'O perfil Proprietário Master já foi inicializado por outra conta autenticada.'
-          );
-        }
-      } else if (options?.allowMasterBootstrap) {
-        const res = await bootstrapMasterOwnerTransaction(store, uid, email);
-        userDoc = res.masterDoc;
-      }
     }
-  } else if (options?.allowMasterBootstrap && email === MASTER_OWNER_EMAIL) {
+    if (!lockDoc) {
+      if (!options?.allowMasterBootstrap) return null;
+      const res = await bootstrapMasterOwnerTransaction(store, uid, email);
+      userDoc = res.masterDoc;
+    }
+  } else if (userDoc?.perfil === 'PROPRIETARIO_MASTER') {
+    return null;
+  }
+
+  if (!userDoc && options?.allowMasterBootstrap && email === MASTER_OWNER_EMAIL) {
     const res = await bootstrapMasterOwnerTransaction(store, uid, email);
     userDoc = res.masterDoc;
   }
@@ -736,9 +733,7 @@ export async function getAuthStatus(
       filters: [{ field: 'ativo', op: '==', value: true }],
       limitCount: 10,
     });
-    possuiAdminAtivo = admins.some(
-      (u) => u.perfil === 'PROPRIETARIO_MASTER' || u.perfil === 'ADMINISTRADOR'
-    );
+    possuiAdminAtivo = admins.length > 0;
   } catch {
     // Antes do login, a consulta pública a /usuarios é bloqueada pelas regras de segurança.
     possuiAdminAtivo = true;
@@ -773,6 +768,7 @@ export async function getMe(
   const email = normalizeEmail(auth.email);
   let idx = await store.getDoc<AuthUidIndexDoc>('auth_uid_index', auth.uid);
   let userDoc: UsuarioFirestoreDoc | null = null;
+  let bootstrappedUpdatedInTx = false;
   if (idx?.id_usuario) {
     userDoc = await store.getDoc<UsuarioFirestoreDoc>('usuarios', idx.id_usuario);
   }
@@ -784,23 +780,9 @@ export async function getMe(
     userDoc = matches[0] ?? null;
   }
 
-  // Bootstrap atômico do Proprietário Master exclusivamente para odysseyturpp@gmail.com
-  let bootstrappedUpdatedInTx = false;
-  if (
-    email === MASTER_OWNER_EMAIL &&
-    (!userDoc || (userDoc.perfil === 'PROPRIETARIO_MASTER' && (!idx || idx.id_usuario !== userDoc.id)))
-  ) {
-    const res = await bootstrapMasterOwnerTransaction(store, auth.uid, email);
-    userDoc = res.masterDoc;
-    bootstrappedUpdatedInTx = res.updatedInTx;
-    idx = await store.getDoc<AuthUidIndexDoc>('auth_uid_index', auth.uid);
-  } else if (userDoc?.perfil === 'PROPRIETARIO_MASTER') {
-    if (email !== MASTER_OWNER_EMAIL) {
-      throw new OdysseyServiceError(
-        'MASTER_PROTEGIDO',
-        `Apenas a conta oficial ${MASTER_OWNER_EMAIL} pode utilizar o perfil PROPRIETARIO_MASTER.`
-      );
-    }
+  // A conta proprietária mantém um vínculo técnico de UID único,
+  // independente do perfil de acesso unificado usado no portal.
+  if (email === MASTER_OWNER_EMAIL) {
     const lockDoc = await store.getDoc<MasterBootstrapLockDoc>(
       'sistema_bootstrap',
       'master_lock'
@@ -813,9 +795,14 @@ export async function getMe(
     } else if (lockDoc.master_uid !== auth.uid) {
       throw new OdysseyServiceError(
         'MASTER_JA_INICIALIZADO',
-        'O perfil Proprietário Master já foi inicializado por outro UID autenticado.'
+        'A conta proprietária já está vinculada a outro UID do Firebase Authentication.'
       );
     }
+  } else if (userDoc?.perfil === 'PROPRIETARIO_MASTER') {
+    throw new OdysseyServiceError(
+      'MASTER_PROTEGIDO',
+      'O perfil legado de proprietário não pode ser usado por outro endereço de e-mail.'
+    );
   }
 
   if (!userDoc) {
@@ -941,16 +928,8 @@ export async function logout(
   return { ok: true };
 }
 
-function assertAdminOrMaster(user: AuthUsuario): void {
-  if (
-    user.perfil !== 'PROPRIETARIO_MASTER' &&
-    user.perfil !== 'ADMINISTRADOR'
-  ) {
-    throw new OdysseyServiceError(
-      'PERMISSAO_NEGADA',
-      'Somente Administrador ou Proprietário Master pode gerenciar usuários e configurações.'
-    );
-  }
+function assertAdminOrMaster(_user: AuthUsuario): void {
+  // O portal possui um único nível de acesso para todos os membros ativos.
 }
 
 export async function listarUsuarios(
@@ -1008,27 +987,6 @@ export async function salvarUsuario(
     );
   }
 
-  // Imutabilidade do Proprietário Master
-  if (target?.perfil === 'PROPRIETARIO_MASTER') {
-    if (user.perfil !== 'PROPRIETARIO_MASTER') {
-      throw new OdysseyServiceError(
-        'MASTER_PROTEGIDO',
-        'O Proprietário Master só pode ser alterado por ele mesmo e não pode ser rebaixado ou desativado.'
-      );
-    }
-    if (payload.perfil !== 'PROPRIETARIO_MASTER' || payload.status === 'INATIVO') {
-      throw new OdysseyServiceError(
-        'MASTER_PROTEGIDO',
-        'Não é permitido alterar o perfil ou desativar o Proprietário Master.'
-      );
-    }
-  } else if (payload.perfil === 'PROPRIETARIO_MASTER') {
-    throw new OdysseyServiceError(
-      'MASTER_UNICO',
-      'O perfil Proprietário Master é único no sistema.'
-    );
-  }
-
   const emailConflict = existingList.find(
     (u) => u.email.toLowerCase() === email && u.id !== target?.id
   );
@@ -1039,18 +997,9 @@ export async function salvarUsuario(
     );
   }
 
-  const customMap = parseCustomPermissions(payload.permissoes_customizadas_json);
-  const restricted =
-    payload.perfil === 'OPERACIONAL' || payload.perfil === 'CONSULTA';
-  const filteredConceder = customMap.conceder.filter(
-    (p) => !(restricted && isRestrictedFinanceOrAuditPermission(p))
-  );
-  const customJson =
-    payload.perfil === 'ADMINISTRADOR' || payload.perfil === 'PROPRIETARIO_MASTER'
-      ? '{}'
-      : JSON.stringify({ conceder: filteredConceder, revogar: customMap.revogar });
-
-  const effectivePerms = resolveEffectivePermissions(payload.perfil, customJson);
+  const customJson = '{}';
+  const effectivePerms: PermissaoSistema[] = ['*'];
+  const perfilUnico: PerfilUsuario = 'ADMINISTRADOR';
   const ativo = payload.status ? payload.status === 'ATIVO' : target?.ativo ?? true;
   const id = target?.id || generateId('usr');
   const ts = store.serverTimestampValue();
@@ -1061,9 +1010,9 @@ export async function salvarUsuario(
     nome_completo: nomeCompleto,
     email,
     firebase_uid: target?.firebase_uid || '',
-    perfil: payload.perfil,
+    perfil: perfilUnico,
     permissoes: effectivePerms,
-    permissoes_extras: filteredConceder,
+    permissoes_extras: [],
     permissoes_customizadas_json: customJson,
     ativo,
     session_ttl_horas: target?.session_ttl_horas ?? 12,
@@ -1107,7 +1056,7 @@ export async function salvarUsuario(
     acao: target ? 'EDITAR_USUARIO' : 'CRIAR_USUARIO',
     aba_entidade: 'USUARIOS',
     id_entidade: id,
-    motivo: `Usuário ${email} (${payload.perfil})`,
+    motivo: `Usuário ${email} (ACESSO_COMPLETO)`,
     dados_antes: target ?? null,
     dados_depois: nextDoc,
   });

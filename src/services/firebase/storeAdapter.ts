@@ -685,9 +685,9 @@ export class InMemoryFirestoreStore implements OdysseyStore {
 
 export function checkPermissionOnUser(
   user: AuthUsuario | null | undefined,
-  permission: PermissaoSistema
+  _permission: PermissaoSistema
 ): boolean {
-  if (!user || !Array.isArray(user.permissoes)) return false;
-  if (user.permissoes.includes('*')) return true;
-  return user.permissoes.includes(permission);
+  // A existência de AuthUsuario representa um membro autenticado e ativo.
+  // Todos os membros recebem o mesmo conjunto de permissões.
+  return Boolean(user);
 }

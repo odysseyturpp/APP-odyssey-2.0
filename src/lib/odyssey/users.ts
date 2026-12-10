@@ -8,32 +8,25 @@ import type {
 export type GranularPermission = Exclude<PermissaoSistema, '*'>;
 
 export const PERFIL_LABELS: Record<PerfilUsuario, string> = {
-  PROPRIETARIO_MASTER: 'Proprietário Master',
-  ADMINISTRADOR: 'Administrador',
-  SOCIO: 'Sócio',
-  FINANCEIRO: 'Financeiro',
-  OPERACIONAL: 'Operacional',
-  CONSULTA: 'Consulta',
+  PROPRIETARIO_MASTER: 'Acesso completo',
+  ADMINISTRADOR: 'Acesso completo',
+  SOCIO: 'Acesso completo',
+  FINANCEIRO: 'Acesso completo',
+  OPERACIONAL: 'Acesso completo',
+  CONSULTA: 'Acesso completo',
 };
 
-export function formatPerfil(perfil?: PerfilUsuario | string | null): string {
-  if (!perfil) return 'Sem perfil';
-  return PERFIL_LABELS[perfil as PerfilUsuario] ?? String(perfil).replace(/_/g, ' ');
+export function formatPerfil(_perfil?: PerfilUsuario | string | null): string {
+  return 'Acesso completo';
 }
 
 export const PERFIL_DESCRIPTIONS: Record<PerfilUsuario, string> = {
-  PROPRIETARIO_MASTER:
-    'Autoridade máxima da agência. Perfil único, criado apenas na configuração inicial.',
-  ADMINISTRADOR:
-    'Acesso irrestrito ao sistema, usuários, configurações, backups e LGPD.',
-  SOCIO:
-    'Gestão completa de excursões, reservas, financeiro, auditoria e simulações.',
-  FINANCEIRO:
-    'Controle financeiro, pagamentos, estornos, despesas e consulta de reservas.',
-  OPERACIONAL:
-    'Operação de excursões, reservas, passageiros, check-in e cadastros.',
-  CONSULTA:
-    'Visualização somente leitura de excursões, reservas, clientes e cadastros.',
+  PROPRIETARIO_MASTER: 'Acesso completo a todos os módulos da Odyssey Tur.',
+  ADMINISTRADOR: 'Acesso completo a todos os módulos da Odyssey Tur.',
+  SOCIO: 'Acesso completo a todos os módulos da Odyssey Tur.',
+  FINANCEIRO: 'Acesso completo a todos os módulos da Odyssey Tur.',
+  OPERACIONAL: 'Acesso completo a todos os módulos da Odyssey Tur.',
+  CONSULTA: 'Acesso completo a todos os módulos da Odyssey Tur.',
 };
 
 export const PERMISSOES_POR_PERFIL: Record<
@@ -261,58 +254,17 @@ export function isRestrictedFinanceOrAuditPermission(
 }
 
 export function resolveEffectivePermissions(
-  perfil: PerfilUsuario,
-  rawCustomJson?: string
+  _perfil: PerfilUsuario,
+  _rawCustomJson?: string
 ): PermissaoSistema[] {
-  if (perfil === 'ADMINISTRADOR' || perfil === 'PROPRIETARIO_MASTER') {
-    return ['*'];
-  }
-  const base = new Set<PermissaoSistema>(PERMISSOES_POR_PERFIL[perfil] ?? []);
-  const restrictedProfile = perfil === 'OPERACIONAL' || perfil === 'CONSULTA';
-  const custom = parseCustomPermissions(rawCustomJson);
-  for (const p of custom.conceder) {
-    if (restrictedProfile && isRestrictedFinanceOrAuditPermission(p)) {
-      continue;
-    }
-    base.add(p);
-  }
-  for (const p of custom.revogar) {
-    base.delete(p);
-  }
-  return Array.from(base);
+  return ['*'];
 }
 
 export function buildCustomPermissionsJson(
-  perfil: PerfilUsuario,
-  selectedPermissions: ReadonlyArray<GranularPermission>
+  _perfil: PerfilUsuario,
+  _selectedPermissions: ReadonlyArray<GranularPermission>
 ): string {
-  if (perfil === 'ADMINISTRADOR' || perfil === 'PROPRIETARIO_MASTER') {
-    return '{}';
-  }
-  const restrictedProfile = perfil === 'OPERACIONAL' || perfil === 'CONSULTA';
-  const base = new Set<string>(PERMISSOES_POR_PERFIL[perfil] ?? []);
-  const selected = new Set<string>(
-    selectedPermissions.filter(
-      (p) =>
-        ALL_GRANULAR_PERMISSIONS.includes(p) &&
-        !(restrictedProfile && isRestrictedFinanceOrAuditPermission(p))
-    )
-  );
-
-  const conceder = ALL_GRANULAR_PERMISSIONS.filter(
-    (p) =>
-      !base.has(p) &&
-      selected.has(p) &&
-      !(restrictedProfile && isRestrictedFinanceOrAuditPermission(p))
-  );
-  const revogar = ALL_GRANULAR_PERMISSIONS.filter(
-    (p) => base.has(p) && !selected.has(p)
-  );
-
-  if (conceder.length === 0 && revogar.length === 0) {
-    return '{}';
-  }
-  return JSON.stringify({ conceder, revogar });
+  return '{}';
 }
 
 export function validateUsernameFormat(raw: string): string | null {
@@ -362,7 +314,7 @@ export interface UserFormState {
 }
 
 export function createDefaultUserFormState(): UserFormState {
-  const defaultRole: PerfilUsuario = 'OPERACIONAL';
+  const defaultRole: PerfilUsuario = 'ADMINISTRADOR';
   return {
     nome_completo: '',
     username: '',

@@ -138,58 +138,17 @@ service cloud.firestore {
         );
     }
 
-    function isAdmin() {
-      return isActiveMember() && (currentPerfil() in ['PROPRIETARIO_MASTER', 'ADMINISTRADOR']);
-    }
-
-    function isPartnerOrAdmin() {
-      return isActiveMember() && (currentPerfil() in ['PROPRIETARIO_MASTER', 'ADMINISTRADOR', 'SOCIO']);
-    }
-
-    function canReadFinance() {
-      return isActiveMember() && (
-        currentPerfil() in ['PROPRIETARIO_MASTER', 'ADMINISTRADOR', 'SOCIO', 'FINANCEIRO']
-      );
-    }
-
-    function canWriteFinance() {
-      return isActiveMember() && (
-        currentPerfil() in ['PROPRIETARIO_MASTER', 'ADMINISTRADOR', 'SOCIO', 'FINANCEIRO']
-      );
-    }
-
-    function canWriteOperations() {
-      return isActiveMember() && (
-        currentPerfil() in ['PROPRIETARIO_MASTER', 'ADMINISTRADOR', 'SOCIO', 'OPERACIONAL']
-      );
-    }
-
-    function canWriteSales() {
-      return isActiveMember() && (
-        currentPerfil() in ['PROPRIETARIO_MASTER', 'ADMINISTRADOR', 'SOCIO', 'FINANCEIRO', 'OPERACIONAL']
-      );
-    }
-
-    function canReadFullDocs() {
-      return isActiveMember() && (
-        currentPerfil() in ['PROPRIETARIO_MASTER', 'ADMINISTRADOR', 'SOCIO', 'FINANCEIRO', 'OPERACIONAL'] ||
-        hasExtraPerm('clientes:documento_completo') ||
-        hasExtraPerm('passageiros:documento_completo')
-      );
-    }
-
-    function canReadSensitiveNotes() {
-      return isActiveMember() && (
-        currentPerfil() in ['PROPRIETARIO_MASTER', 'ADMINISTRADOR', 'SOCIO', 'OPERACIONAL'] ||
-        hasExtraPerm('passageiros:sensivel')
-      );
-    }
-
-    function canReadAudit() {
-      return isActiveMember() && (
-        currentPerfil() in ['PROPRIETARIO_MASTER', 'ADMINISTRADOR', 'SOCIO']
-      );
-    }
+    // Acesso unificado: todo membro autenticado e ativo possui acesso completo.
+    // Autenticação, vínculo UID/e-mail e status ativo continuam obrigatórios.
+    function isAdmin() { return isActiveMember(); }
+    function isPartnerOrAdmin() { return isActiveMember(); }
+    function canReadFinance() { return isActiveMember(); }
+    function canWriteFinance() { return isActiveMember(); }
+    function canWriteOperations() { return isActiveMember(); }
+    function canWriteSales() { return isActiveMember(); }
+    function canReadFullDocs() { return isActiveMember(); }
+    function canReadSensitiveNotes() { return isActiveMember(); }
+    function canReadAudit() { return isActiveMember(); }
 
     // =========================================================================
     // 3. Entity Validation Blueprints (Anti-Update-Gap)
@@ -1282,29 +1241,14 @@ service cloud.firestore {
       allow list: if isAdmin() || (isEmailVerifiedSignedIn() && resource.data.email.lower() == authEmailLower());
 
       allow create: if isValidId(usuarioId) &&
+        isActiveMember() &&
         isValidUsuario(incoming()) &&
         incoming().id == usuarioId &&
         incoming().createdAt == request.time &&
-        incoming().updatedAt == request.time && (
-          (
-            isMasterBootstrap() &&
-            incoming().email == 'odysseyturpp@gmail.com' &&
-            incoming().perfil == 'PROPRIETARIO_MASTER' &&
-            incoming().firebase_uid == request.auth.uid &&
-            incoming().ativo == true &&
-            existsAfter(/databases/$(database)/documents/sistema_bootstrap/master_lock) &&
-            getAfter(/databases/$(database)/documents/sistema_bootstrap/master_lock).data.master_uid == request.auth.uid &&
-            getAfter(/databases/$(database)/documents/sistema_bootstrap/master_lock).data.master_user_id == usuarioId
-          ) ||
-          (
-            isAdmin() &&
-            incoming().perfil != 'PROPRIETARIO_MASTER' &&
-            (incoming().perfil != 'ADMINISTRADOR' || isMasterOwner())
-          )
-        );
+        incoming().updatedAt == request.time;
 
       allow update: if isValidId(usuarioId) &&
-        isEmailVerifiedSignedIn() &&
+        isActiveMember() &&
         isValidUsuario(incoming()) &&
         incoming().id == usuarioId &&
         (!('id' in existing()) || incoming().id == existing().id) &&
@@ -1313,50 +1257,9 @@ service cloud.firestore {
             ? incoming().createdAt == existing().createdAt
             : incoming().createdAt == request.time
         ) &&
-        incoming().updatedAt == request.time && (
-          (
-            isAdmin() &&
-            (
-              existing().perfil != 'PROPRIETARIO_MASTER' ||
-              (
-                isMasterOwner() &&
-                incoming().perfil == 'PROPRIETARIO_MASTER' &&
-                incoming().ativo == true &&
-                incoming().email == 'odysseyturpp@gmail.com'
-              )
-            ) &&
-            (
-              incoming().perfil == existing().perfil ||
-              (incoming().perfil != 'PROPRIETARIO_MASTER' && (incoming().perfil != 'ADMINISTRADOR' || isMasterOwner()))
-            )
-          ) ||
-          (
-            isMasterBootstrap() &&
-            existing().perfil == 'PROPRIETARIO_MASTER' &&
-            existing().email.lower() == 'odysseyturpp@gmail.com' &&
-            incoming().perfil == 'PROPRIETARIO_MASTER' &&
-            incoming().ativo == true &&
-            incoming().email == 'odysseyturpp@gmail.com' &&
-            incoming().firebase_uid == request.auth.uid &&
-            (
-              !isValidUsuario(existing()) ||
-              incoming().diff(existing()).affectedKeys().hasOnly(['firebase_uid', 'ultimo_login_em', 'updatedAt'])
-            ) &&
-            existsAfter(/databases/$(database)/documents/sistema_bootstrap/master_lock) &&
-            getAfter(/databases/$(database)/documents/sistema_bootstrap/master_lock).data.master_uid == request.auth.uid
-          ) ||
-          (
-            isActiveMember() &&
-            existing().email.lower() == authEmailLower() &&
-            incoming().email.lower() == existing().email.lower() &&
-            incoming().perfil == existing().perfil &&
-            ('ativo' in existing() && incoming().ativo == existing().ativo) &&
-            incoming().firebase_uid == request.auth.uid &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['firebase_uid', 'ultimo_login_em', 'updatedAt'])
-          )
-        );
+        incoming().updatedAt == request.time;
 
-      allow delete: if false;
+      allow delete: if isValidId(usuarioId) && isActiveMember();
     }
 
     match /auth_uid_index/{uid} {
@@ -1377,8 +1280,9 @@ service cloud.firestore {
           (!('ativo' in getAfter(/databases/$(database)/documents/usuarios/$(incoming().id_usuario)).data) &&
             ('status' in getAfter(/databases/$(database)/documents/usuarios/$(incoming().id_usuario)).data) &&
             getAfter(/databases/$(database)/documents/usuarios/$(incoming().id_usuario)).data.status == 'ATIVO')
-        ) && (
-          getAfter(/databases/$(database)/documents/usuarios/$(incoming().id_usuario)).data.perfil != 'PROPRIETARIO_MASTER' ||
+        ) &&
+        (
+          authEmailLower() != 'odysseyturpp@gmail.com' ||
           (
             (!masterLockExists() &&
               existsAfter(/databases/$(database)/documents/sistema_bootstrap/master_lock) &&
@@ -1387,40 +1291,32 @@ service cloud.firestore {
           )
         );
 
+      // Cada conta só pode atualizar seu próprio vínculo UID/e-mail.
       allow update: if isValidId(uid) &&
         isEmailVerifiedSignedIn() &&
+        uid == request.auth.uid &&
         isValidAuthUidIndex(incoming()) &&
-        incoming().uid == existing().uid &&
+        incoming().uid == uid &&
+        incoming().email == authEmailLower() &&
         (
           ('createdAt' in existing() && existing().createdAt is timestamp)
             ? incoming().createdAt == existing().createdAt
             : incoming().createdAt == request.time
-        ) && (
-          isAdmin() ||
-          (
-            uid == request.auth.uid &&
-            incoming().uid == uid &&
-            incoming().email == authEmailLower() &&
-            existsAfter(/databases/$(database)/documents/usuarios/$(incoming().id_usuario)) &&
-            getAfter(/databases/$(database)/documents/usuarios/$(incoming().id_usuario)).data.email.lower() == authEmailLower() &&
-            (
-              getAfter(/databases/$(database)/documents/usuarios/$(incoming().id_usuario)).data.ativo == true ||
-              (!('ativo' in getAfter(/databases/$(database)/documents/usuarios/$(incoming().id_usuario)).data) &&
-                ('status' in getAfter(/databases/$(database)/documents/usuarios/$(incoming().id_usuario)).data) &&
-                getAfter(/databases/$(database)/documents/usuarios/$(incoming().id_usuario)).data.status == 'ATIVO')
-            ) && (
-              getAfter(/databases/$(database)/documents/usuarios/$(incoming().id_usuario)).data.perfil != 'PROPRIETARIO_MASTER' ||
-              (
-                (!masterLockExists() &&
-                  existsAfter(/databases/$(database)/documents/sistema_bootstrap/master_lock) &&
-                  getAfter(/databases/$(database)/documents/sistema_bootstrap/master_lock).data.master_uid == request.auth.uid) ||
-                (masterLockExists() && masterLockData().master_uid == request.auth.uid)
-              )
-            )
-          )
+        ) &&
+        existsAfter(/databases/$(database)/documents/usuarios/$(incoming().id_usuario)) &&
+        getAfter(/databases/$(database)/documents/usuarios/$(incoming().id_usuario)).data.email.lower() == authEmailLower() &&
+        (
+          getAfter(/databases/$(database)/documents/usuarios/$(incoming().id_usuario)).data.ativo == true ||
+          (!('ativo' in getAfter(/databases/$(database)/documents/usuarios/$(incoming().id_usuario)).data) &&
+            ('status' in getAfter(/databases/$(database)/documents/usuarios/$(incoming().id_usuario)).data) &&
+            getAfter(/databases/$(database)/documents/usuarios/$(incoming().id_usuario)).data.status == 'ATIVO')
+        ) &&
+        (
+          authEmailLower() != 'odysseyturpp@gmail.com' ||
+          (masterLockExists() && masterLockData().master_uid == request.auth.uid)
         );
 
-      allow delete: if isValidId(uid) && isAdmin();
+      allow delete: if isValidId(uid) && isActiveMember();
     }
 
     match /sistema_bootstrap/{lockId} {
@@ -1491,7 +1387,7 @@ service cloud.firestore {
           ])
         );
 
-      allow delete: if false;
+      allow delete: if isActiveMember();
     }
 
     match /clientes_sensivel/{clienteId} {
@@ -1536,7 +1432,7 @@ service cloud.firestore {
           ])
         );
 
-      allow delete: if false;
+      allow delete: if isActiveMember();
     }
 
     match /passageiros_sensivel/{passageiroId} {
@@ -1609,7 +1505,7 @@ service cloud.firestore {
           ])
         );
 
-      allow delete: if false;
+      allow delete: if isActiveMember();
     }
 
     match /fornecedores_sensivel/{fornecedorId} {
@@ -1646,7 +1542,7 @@ service cloud.firestore {
             'contato_comercial', 'observacoes', 'status', 'updatedAt'
           ])
         );
-      allow delete: if false;
+      allow delete: if isActiveMember();
     }
 
     match /veiculos/{veiculoId} {
@@ -1673,7 +1569,7 @@ service cloud.firestore {
             'observacoes', 'status', 'updatedAt'
           ])
         );
-      allow delete: if false;
+      allow delete: if isActiveMember();
     }
 
     match /pontos_embarque/{pontoId} {
@@ -1697,7 +1593,7 @@ service cloud.firestore {
             'link_mapa', 'status', 'updatedAt'
           ])
         );
-      allow delete: if false;
+      allow delete: if isActiveMember();
     }
 
     // =========================================================================
@@ -1740,7 +1636,7 @@ service cloud.firestore {
           ]))
         );
 
-      allow delete: if false;
+      allow delete: if isActiveMember();
     }
 
     match /assentos/{assentoId} {
@@ -1821,7 +1717,7 @@ service cloud.firestore {
           ]))
         );
 
-      allow delete: if false;
+      allow delete: if isActiveMember();
     }
 
     match /reserva_passageiros/{itemId} {
@@ -1932,7 +1828,7 @@ service cloud.firestore {
         isValidCategoriaFinanceira(incoming()) &&
         incoming().id == categoriaId &&
         incoming().updatedAt == request.time;
-      allow delete: if false;
+      allow delete: if isActiveMember();
     }
 
     match /pagamentos/{pagamentoId} {
@@ -1962,7 +1858,7 @@ service cloud.firestore {
           ])
         );
 
-      allow delete: if false;
+      allow delete: if isActiveMember();
     }
 
     match /parcelas/{parcelaId} {
@@ -1997,7 +1893,7 @@ service cloud.firestore {
         incoming().updatedAt == request.time &&
         existsAfter(/databases/$(database)/documents/pagamentos/$(incoming().id_pagamento)) &&
         existsAfter(/databases/$(database)/documents/parcelas/$(incoming().id_parcela));
-      allow delete: if false;
+      allow delete: if isActiveMember();
     }
 
     match /estornos_pagamentos/{estornoId} {
@@ -2039,7 +1935,7 @@ service cloud.firestore {
           ])
         );
 
-      allow delete: if false;
+      allow delete: if isActiveMember();
     }
 
     match /pagamentos_despesas/{pagamentoId} {
@@ -2089,7 +1985,7 @@ service cloud.firestore {
           isAdmin() ||
           incoming().diff(existing()).affectedKeys().hasOnly(['valor_centavos', 'valor_recebido_centavos', 'status', 'descricao', 'updatedAt'])
         );
-      allow delete: if false;
+      allow delete: if isActiveMember();
     }
 
     match /fluxo_caixa/{movimentoId} {
@@ -2133,7 +2029,7 @@ service cloud.firestore {
           ])
         );
 
-      allow delete: if false;
+      allow delete: if isActiveMember();
     }
 
     match /simulacoes_ocupacao/{simulacaoId} {
@@ -2225,7 +2121,7 @@ service cloud.firestore {
             'prioridade', 'proximo_followup_em', 'motivo_perda', 'observacoes', 'updatedAt'
           ])
         );
-      allow delete: if false;
+      allow delete: if isActiveMember();
     }
 
     match /crm_interacoes/{interacaoId} {
@@ -2291,7 +2187,7 @@ service cloud.firestore {
           ])
         );
 
-      allow delete: if false;
+      allow delete: if isActiveMember();
     }
 
     match /cotacao_opcoes/{opcaoId} {
@@ -2336,7 +2232,7 @@ service cloud.firestore {
           ]))
         );
 
-      allow delete: if false;
+      allow delete: if isActiveMember();
     }
 
     match /venda_passageiros/{itemId} {
@@ -2362,7 +2258,7 @@ service cloud.firestore {
         isValidConfiguracao(incoming()) &&
         incoming().id == configId &&
         incoming().updatedAt == request.time;
-      allow delete: if false;
+      allow delete: if isActiveMember() && configId != 'cfg_bootstrap_seed';
     }
 
     match /auditoria/{auditId} {

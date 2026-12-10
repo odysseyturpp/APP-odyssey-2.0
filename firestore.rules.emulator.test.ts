@@ -1,0 +1,145 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import {
+  initializeTestEnvironment,
+  assertFails,
+  assertSucceeds,
+  type RulesTestEnvironment,
+} from '@firebase/rules-unit-testing';
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  getDocs,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+} from 'firebase/firestore';
+
+const projectId = 'demo-odyssey-access-tests';
+const rules = fs.readFileSync('firestore.rules', 'utf8');
+let env: RulesTestEnvironment;
+
+async function seedActiveMember(uid: string, email: string, userId: string, active = true) {
+  await env.withSecurityRulesDisabled(async (context) => {
+    const db = context.firestore();
+    const now = new Date();
+    await setDoc(doc(db, 'usuarios', userId), {
+      id: userId,
+      username: userId,
+      nome_completo: 'Usuário de Teste',
+      email,
+      perfil: 'ADMINISTRADOR',
+      permissoes: ['*'],
+      permissoes_extras: [],
+      permissoes_customizadas_json: '{}',
+      ativo: active,
+      createdAt: now,
+      updatedAt: now,
+    });
+    await setDoc(doc(db, 'auth_uid_index', uid), {
+      uid,
+      id_usuario: userId,
+      email,
+      createdAt: now,
+    });
+    await setDoc(doc(db, 'clientes', 'cliente_existente'), {
+      id: 'cliente_existente',
+      nome_completo: 'Cliente de Teste',
+      status: 'ATIVO',
+      createdAt: now,
+      updatedAt: now,
+    });
+  });
+}
+
+async function run() {
+  env = await initializeTestEnvironment({
+    projectId,
+    firestore: { rules },
+  });
+
+  try {
+    await seedActiveMember('uid-active', 'ativo@example.com', 'usr_active');
+    await seedActiveMember('uid-inactive', 'inativo@example.com', 'usr_inactive', false);
+
+    const activeDb = env.authenticatedContext('uid-active', {
+      email: 'ativo@example.com',
+      email_verified: true,
+    }).firestore();
+
+    // Usuário ativo consegue consultar e administrar registros operacionais.
+    await assertSucceeds(getDoc(doc(activeDb, 'clientes', 'cliente_existente')));
+    await assertSucceeds(getDocs(collection(activeDb, 'clientes')));
+    await assertSucceeds(setDoc(doc(activeDb, 'clientes', 'cliente_novo'), {
+      id: 'cliente_novo',
+      nome_completo: 'Novo Cliente',
+      status: 'ATIVO',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    }));
+    await assertSucceeds(updateDoc(doc(activeDb, 'clientes', 'cliente_novo'), {
+      nome_completo: 'Cliente Atualizado',
+      updatedAt: serverTimestamp(),
+    }));
+    await assertSucceeds(deleteDoc(doc(activeDb, 'clientes', 'cliente_novo')));
+
+    // Acesso unificado também permite administrar usuários autorizados.
+    await assertSucceeds(setDoc(doc(activeDb, 'usuarios', 'usr_novo'), {
+      id: 'usr_novo',
+      username: 'novo_usuario',
+      nome_completo: 'Novo Usuário',
+      email: 'novo@example.com',
+      perfil: 'ADMINISTRADOR',
+      permissoes: ['*'],
+      permissoes_extras: [],
+      permissoes_customizadas_json: '{}',
+      ativo: true,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    }));
+    await assertSucceeds(deleteDoc(doc(activeDb, 'usuarios', 'usr_novo')));
+
+    // A trava de bootstrap continua imutável mesmo para membro ativo.
+    await env.withSecurityRulesDisabled(async (context) => {
+      await setDoc(doc(context.firestore(), 'sistema_bootstrap', 'master_lock'), {
+        id: 'master_lock',
+        master_uid: 'uid-active',
+        master_user_id: 'usr_active',
+        master_email: 'odysseyturpp@gmail.com',
+        initialized_at: new Date().toISOString(),
+        createdAt: new Date(),
+      });
+    });
+    await assertFails(deleteDoc(doc(activeDb, 'sistema_bootstrap', 'master_lock')));
+    await assertFails(updateDoc(doc(activeDb, 'sistema_bootstrap', 'master_lock'), {
+      master_uid: 'uid-attacker',
+    }));
+
+    // Contas inativas, não verificadas e não autenticadas não recebem acesso.
+    const inactiveDb = env.authenticatedContext('uid-inactive', {
+      email: 'inativo@example.com',
+      email_verified: true,
+    }).firestore();
+    await assertFails(getDoc(doc(inactiveDb, 'clientes', 'cliente_existente')));
+
+    const unverifiedDb = env.authenticatedContext('uid-unverified', {
+      email: 'nao-verificado@example.com',
+      email_verified: false,
+    }).firestore();
+    await assertFails(getDoc(doc(unverifiedDb, 'clientes', 'cliente_existente')));
+
+    const anonymousDb = env.unauthenticatedContext().firestore();
+    await assertFails(getDoc(doc(anonymousDb, 'clientes', 'cliente_existente')));
+
+    console.log('OK: emulador Firestore confirmou acesso unificado, CRUD operacional, gestão de usuários e bloqueios de segurança.');
+  } finally {
+    await env.cleanup();
+  }
+}
+
+run().catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+});

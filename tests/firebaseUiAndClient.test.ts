@@ -33,7 +33,6 @@ import {
   hasAnyPermission,
   hasPermission,
   odysseyClient,
-  OdysseyServiceError,
   requirePermission,
 } from '../src/services/odysseyClient';
 import type { AuthUsuario } from '../src/types/odyssey';
@@ -41,6 +40,14 @@ import type { AuthUsuario } from '../src/types/odyssey';
 function assert(cond: unknown, msg: string): asserts cond {
   if (!cond) {
     throw new Error(`FALHA DE ASSERÇÃO UI/CLIENTE: ${msg}`);
+  }
+}
+
+function assertEqual<T>(actual: T, expected: T, msg: string): void {
+  if (actual !== expected) {
+    throw new Error(
+      `FALHA DE IGUALDADE UI/CLIENTE (${msg}): esperado=${JSON.stringify(expected)}, obtido=${JSON.stringify(actual)}`
+    );
   }
 }
 
@@ -69,7 +76,7 @@ function listAllSourceFiles(dir: string): string[] {
 }
 
 async function runTests(): Promise<void> {
-  console.log('=== Suíte de UI, RBAC e Higiene de Código Firebase · Odyssey Tur ===');
+  console.log('=== Suíte de UI, acesso unificado e Higiene de Código Firebase · Odyssey Tur ===');
 
   // 1. LoginView: 100% Firebase Auth + sem editor de URL Apps Script
   const loginHtml = renderToStaticMarkup(
@@ -89,7 +96,7 @@ async function runTests(): Promise<void> {
   );
   assert(loginHtml.includes('Esqueci minha senha'), 'LoginView mantém redefinição de senha');
 
-  // 2. Shell Administrativo: filtro RBAC de menu para PROPRIETARIO_MASTER vs OPERACIONAL
+  // 2. Shell Administrativo: todos os usuários autenticados veem os mesmos módulos
   const masterUser = makeUser('PROPRIETARIO_MASTER', ['*']);
   const opUser = makeUser('OPERACIONAL', [
     'excursoes:ler',
@@ -129,10 +136,11 @@ async function runTests(): Promise<void> {
     })
   );
   assert(opNavHtml.includes('Excursões'), 'Operacional vê Excursões');
-  assert(opNavHtml.includes('Restrito por RBAC'), 'Operacional exibe cadeado RBAC em módulos financeiros/admin');
-  console.log('  ✓ LoginView e AdministrationShell validam RBAC em SSR');
+  assert(opNavHtml.includes('Financeiro') && opNavHtml.includes('Configurações'), 'Usuário legado OPERACIONAL também vê todos os módulos');
+  assert(!opNavHtml.includes('Restrito por RBAC'), 'Acesso unificado não exibe bloqueios RBAC');
+  console.log('  ✓ LoginView e AdministrationShell validam acesso unificado em SSR');
 
-  // 3. SettingsModule: restrito para OPERACIONAL, completo com Importador Legado para Master
+  // 3. SettingsModule: acesso completo para todos os membros ativos
   const settingsOpHtml = renderToStaticMarkup(
     React.createElement(SettingsModule, {
       user: opUser,
@@ -140,8 +148,8 @@ async function runTests(): Promise<void> {
     })
   );
   assert(
-    settingsOpHtml.includes('Acesso restrito a Administradores'),
-    'SettingsModule bloqueia perfil não administrativo'
+    settingsOpHtml.includes('Importar Planilha Legada'),
+    'SettingsModule libera administração para usuário legado OPERACIONAL'
   );
 
   const settingsMasterHtml = renderToStaticMarkup(
@@ -160,7 +168,7 @@ async function runTests(): Promise<void> {
     'SettingsModule exibe aba Auditoria & Backup'
   );
   assert(!settingsMasterHtml.includes('Google Drive'), 'SettingsModule sem dependência de Google Drive');
-  console.log('  ✓ SettingsModule (Backup JSON + Importador Legado + RBAC) renderiza corretamente');
+  console.log('  ✓ SettingsModule (Backup JSON + Importador Legado) renderiza corretamente');
 
   // 4. Smoke render dos módulos principais
   const smokeViews = [
@@ -220,25 +228,20 @@ async function runTests(): Promise<void> {
   assert(masterNavHtml.includes('Passeios'), 'Shell exibe módulo Passeios na navegação');
   console.log('  ✓ Todos os módulos principais renderizam sem erros');
 
-  // 5. Helpers RBAC, usuários, excursões e diagnóstico Firebase
+  // 5. Helpers de acesso, usuários, excursões e diagnóstico Firebase
   assert(hasPermission(masterUser, 'financeiro:estornar'), 'hasPermission valida *');
-  assert(!hasPermission(opUser, 'financeiro:ler'), 'hasPermission bloqueia financeiro para operacional');
+  assert(hasPermission(opUser, 'financeiro:ler'), 'Usuário legado OPERACIONAL acessa financeiro');
   assert(hasAnyPermission(opUser, ['financeiro:ler', 'excursoes:ler']), 'hasAnyPermission funciona');
-  let blocked = false;
-  try {
-    requirePermission(opUser, 'auditoria:ler');
-  } catch (err) {
-    blocked = err instanceof OdysseyServiceError && err.code === 'PERMISSAO_NEGADA';
-  }
-  assert(blocked, 'requirePermission lança PERMISSAO_NEGADA');
+  requirePermission(opUser, 'auditoria:ler');
+  assert(true, 'Usuário ativo possui acesso à auditoria');
 
   assert(deriveUsernameFromEmail('Viny.Alonso@gmail.com') === 'viny.alonso', 'deriveUsernameFromEmail OK');
   assert(validateAuthorizedEmail('teste@odysseytur.com.br') === null, 'validateAuthorizedEmail aceita e-mail válido');
   assert(validateAuthorizedEmail('invalido') !== null, 'validateAuthorizedEmail rejeita e-mail inválido');
   const opPerms = resolveEffectivePermissions('OPERACIONAL');
-  assert(!opPerms.includes('financeiro:ler'), 'OPERACIONAL sem financeiro:ler');
+  assert(opPerms.includes('*'), 'Todos os perfis recebem permissão curinga');
   const customJson = buildCustomPermissionsJson('OPERACIONAL', ['reservas:ler', 'financeiro:ler']);
-  assert(!customJson.includes('financeiro:ler'), 'buildCustomPermissionsJson sanitiza permissão financeira');
+  assertEqual(customJson, '{}', 'Permissões personalizadas desativadas no perfil único');
 
   const formDef = createDefaultExcursionFormState();
   assert(formDef.modalidade === 'MULTI_DIAS', 'Estado padrão de excursão');
@@ -261,7 +264,7 @@ async function runTests(): Promise<void> {
       buildDiagnosticFromConfigOrError(new Error('Falha rede')).category === 'falha_rede',
     'Diagnóstico Firebase mapeado corretamente'
   );
-  console.log('  ✓ Helpers RBAC, excursões e diagnóstico validados');
+  console.log('  ✓ Acesso unificado, excursões e diagnóstico validados');
 
   // 6. Higiene estrita de código: zero dependências ativas de Apps Script em src/ e tests/
   const srcFiles = listAllSourceFiles(path.resolve(process.cwd(), 'src'));
