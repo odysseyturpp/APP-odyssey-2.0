@@ -194,6 +194,7 @@ interface DespesaDoc {
   valor_real_centavos: number;
   valor_pago_centavos?: number;
   status_pagamento: string;
+  id_custo_planejado?: string;
   data_vencimento?: string;
 }
 
@@ -401,13 +402,29 @@ export async function buildPainelFinanceiroExcursaoData(
     (sum, d) => sum + Number(d.valor_real_centavos || 0),
     0
   );
+  // Uma despesa vinculada substitui o realizado manual do custo planejado.
+  // Custos sem despesa vinculada usam valor_realizado_centavos como fonte do realizado.
+  const custosComDespesaVinculada = new Set(
+    activeDespesas
+      .map((d) => String(d.id_custo_planejado || ''))
+      .filter(Boolean)
+  );
+  const custosRealizadosSemDespesaCent = activeCustos.reduce(
+    (sum, c) =>
+      sum +
+      (custosComDespesaVinculada.has(c.id)
+        ? 0
+        : Number(c.valor_realizado_centavos || 0)),
+    0
+  );
+  const custosRealizadosCent = despIncorridasCent + custosRealizadosSemDespesaCent;
   const despPagasCent = activeDespesas.reduce(
     (sum, d) => sum + Number(d.valor_pago_centavos || 0),
     0
   );
   const despPendCent = Math.max(0, despIncorridasCent - despPagasCent);
 
-  const custoFinalProjCent = Math.max(orcOcupCent, despIncorridasCent);
+  const custoFinalProjCent = Math.max(orcOcupCent, custosRealizadosCent);
   const custoPorPaxCent =
     paxOcup > 0 ? Math.round(custoFinalProjCent / paxOcup) : 0;
 
@@ -510,7 +527,7 @@ export async function buildPainelFinanceiroExcursaoData(
   const resultadoProjetadoCent =
     recContratadaCent + recPreCent + recMultasCent - custoFinalProjCent;
   const resultadoEconContratadoCent =
-    recContratadaCent + recMultasCent - despIncorridasCent;
+    recContratadaCent + recMultasCent - custosRealizadosCent;
   const resultadoOpRealizadoCent =
     recLiqEstornosCent - totalTaxasCent - despPagasCent;
   const fluxoCaixaEfetivoCent = valorLiqCaixaCent - despPagasCent;
@@ -522,8 +539,9 @@ export async function buildPainelFinanceiroExcursaoData(
     custo_variavel_unitario: fromCentavos(custoVarUnitCent),
     orcamento_atualizado_meta: fromCentavos(orcMetaCent),
     orcamento_atualizado_ocupacao: fromCentavos(orcOcupCent),
-    orcamento_nao_incorrido: fromCentavos(Math.max(0, orcOcupCent - despIncorridasCent)),
+    orcamento_nao_incorrido: fromCentavos(Math.max(0, orcOcupCent - custosRealizadosCent)),
     despesas_incorridas: fromCentavos(despIncorridasCent),
+    custos_realizados: fromCentavos(custosRealizadosCent),
     despesas_pagas: fromCentavos(despPagasCent),
     despesas_pendentes: fromCentavos(despPendCent),
     custo_final_projetado: fromCentavos(custoFinalProjCent),
