@@ -168,7 +168,7 @@ const dirtyDozenPayloads: DirtyDozenCase[] = [
     expectedOutcome: 'PERMISSION_DENIED',
     assertRuleProtection: (rules) => {
       assert.match(rules, /data\.status in \['RASCUNHO', 'ENVIADA', 'APROVADA'/);
-      assert.match(rules, /data\.status_reserva in \['PRE_RESERVA', 'CONFIRMADA'/);
+      assert.match(rules, /data\.status_reserva in \['PRE_RESERVADA', 'PRE_RESERVA'/);
     },
   },
   {
