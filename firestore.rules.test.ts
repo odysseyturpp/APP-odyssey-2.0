@@ -35,6 +35,12 @@ const blueprint = JSON.parse(fs.readFileSync(blueprintPath, 'utf8')) as {
 };
 const rulesContent = fs.readFileSync(rulesPath, 'utf8');
 
+const ownerEmail = 'odysseyturpp@gmail.com';
+
+assert.match(rulesContent, new RegExp("authEmailLower\\(\\) == '" + ownerEmail + "'"));
+assert.match(rulesContent, new RegExp("incoming\\(\\)\\.email == '" + ownerEmail + "'"));
+assert.doesNotMatch(rulesContent, /vinyalonso3@gmail\\.com/);
+
 const dirtyDozenPayloads: DirtyDozenCase[] = [
   {
     id: 'DD-01',
@@ -53,7 +59,7 @@ const dirtyDozenPayloads: DirtyDozenCase[] = [
     name: 'Unverified email admin spoof attack',
     targetCollection: 'usuarios',
     operation: 'create',
-    payload: { email: 'vinyalonso3@gmail.com', email_verified: false, perfil: 'PROPRIETARIO_MASTER' },
+    payload: { email: 'odysseyturpp@gmail.com', email_verified: false, perfil: 'PROPRIETARIO_MASTER' },
     expectedOutcome: 'PERMISSION_DENIED',
     assertRuleProtection: (rules) => {
       assert.match(rules, /request\.auth\.token\.email_verified == true/);
