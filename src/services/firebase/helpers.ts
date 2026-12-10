@@ -4,7 +4,7 @@ import {
   type OdysseyStoreTransaction,
 } from './storeAdapter';
 
-export const MASTER_OWNER_EMAIL = 'vinyalonso3@gmail.com';
+export const MASTER_OWNER_EMAIL = 'odysseyturpp@gmail.com';
 
 export function generateId(prefix: string): string {
   const cleanPrefix = prefix.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 12) || 'doc';
