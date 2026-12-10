@@ -33,7 +33,6 @@ import {
   hasAnyPermission,
   hasPermission,
   odysseyClient,
-  OdysseyServiceError,
   requirePermission,
 } from '../src/services/odysseyClient';
 import type { AuthUsuario } from '../src/types/odyssey';
