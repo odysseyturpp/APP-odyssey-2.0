@@ -10,7 +10,7 @@
   - `projectId`: `big-mark-2nm8c`
   - `firestoreDatabaseId`: `ai-studio-remixodysseytur2-fb54d8fa-54bd-4053-a361-45e6186e3e54`
   - `authDomain`: `big-mark-2nm8c.firebaseapp.com`
-- [x] **Regras de Segurança (`firestore.rules`) implantadas:** todas as 49 coleções do `firebase-blueprint.json` protegidas com RBAC estrito, isolamento de cofres sensíveis (`clientes_sensivel`, `passageiros_sensivel`, `fornecedores_sensivel`), imutabilidade de `auditoria` e `fluxo_caixa` e proteção de bootstrap do Master Owner (`vinyalonso3@gmail.com`).
+- [x] **Regras de Segurança (`firestore.rules`) implantadas:** todas as 49 coleções do `firebase-blueprint.json` protegidas com RBAC estrito, isolamento de cofres sensíveis (`clientes_sensivel`, `passageiros_sensivel`, `fornecedores_sensivel`), imutabilidade de `auditoria` e `fluxo_caixa` e proteção de bootstrap do Master Owner (`odysseyturpp@gmail.com`).
 - [x] **Autenticação 100% Firebase Auth:** `LoginView`, `src/lib/firebase.ts` e `authAndUsersService.ts` operando exclusivamente com Firebase Authentication (E-mail e Senha) e allowlist de colaboradores na coleção `usuarios`.
 - [x] **Transações Atômicas no Cloud Firestore:** verificação de conflito de veículo, reserva/troca/bloqueio/cancelamento de assentos, recebimentos idempotentes em centavos inteiros, estornos, pagamento de despesas e conversão Cotação → Venda via `runTransaction`.
 - [x] **Cofre LGPD e Auditoria Imutável:** mascaramento de CPF/documentos na leitura padrão, registros sensíveis segregados, anonimização sob demanda e encadeamento SHA-256 em `auditoria`.
@@ -26,8 +26,8 @@ Antes do primeiro acesso da equipe em produção:
 
 - [ ] **Habilitar E-mail e Senha:** em **Firebase Console → Authentication → Sign-in method**, confirmar que o provedor **E-mail/senha** está ativo.
 - [ ] **Cadastrar Domínios Autorizados:** em **Authentication → Settings → Authorized domains**, incluir o domínio final do **Cloudflare Pages** (`*.pages.dev` e domínio próprio, se houver) além de `localhost`.
-- [ ] **Garantir conta verificada do Master Owner:** criar no **Firebase Authentication** a conta `vinyalonso3@gmail.com` com `emailVerified = true` (ou concluir o link de verificação de e-mail).
-- [ ] **Primeiro login de bootstrap:** acessar o sistema com `vinyalonso3@gmail.com` para inicializar automaticamente:
+- [ ] **Garantir conta verificada do Master Owner:** criar no **Firebase Authentication** a conta `odysseyturpp@gmail.com` com `emailVerified = true` (ou concluir o link de verificação de e-mail).
+- [ ] **Primeiro login de bootstrap:** acessar o sistema com `odysseyturpp@gmail.com` para inicializar automaticamente:
   - o registro protegido `PROPRIETARIO_MASTER` em `usuarios`, `perfis`, `permissoes` e `auth_uid_index`;
   - parâmetros padrão da agência em `configuracoes`;
   - registro inicial na trilha `auditoria`.
@@ -46,7 +46,7 @@ Antes do primeiro acesso da equipe em produção:
 
 ## 4. Smoke Tests Pós-Publicação (Navegador)
 
-- [ ] Realizar login com `vinyalonso3@gmail.com` e validar abertura do Dashboard sem erros de permissão.
+- [ ] Realizar login com `odysseyturpp@gmail.com` e validar abertura do Dashboard sem erros de permissão.
 - [ ] Acessar **Configurações → Auditoria e Backup** e testar:
   - `Verificar integridade da auditoria`;
   - `Reconciliar sistema`;
