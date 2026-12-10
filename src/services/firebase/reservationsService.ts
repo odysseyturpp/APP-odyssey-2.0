@@ -538,6 +538,26 @@ export async function criarPreReserva(
         ? 'AGUARDANDO_SINAL'
         : 'PRE_RESERVADA';
 
+    const passeiosResumo =
+      Array.isArray(payload.passeios_adicionais) &&
+      payload.passeios_adicionais.length > 0
+        ? `Passeios adicionais: ${payload.passeios_adicionais
+            .map((p) => {
+              const titulo = cleanText(p.titulo, 80);
+              const val = Number(p.valor_referencia ?? 0);
+              return val > 0
+                ? `${titulo} (ref. R$ ${val.toFixed(2).replace('.', ',')})`
+                : titulo;
+            })
+            .filter(Boolean)
+            .join('; ')}`
+        : '';
+    const obsBase = cleanText(payload.observacoes_internas, 800);
+    const observacoesFinal = cleanText(
+      [obsBase, passeiosResumo].filter(Boolean).join(' | '),
+      1000
+    );
+
     const reservaDoc: ReservaDoc = {
       id: reservaId,
       codigo_reserva: codigoReserva,
@@ -561,7 +581,7 @@ export async function criarPreReserva(
       expira_em: expiraEm,
       data_reserva: nowIso.slice(0, 10),
       motivo_cancelamento: '',
-      observacoes: cleanText(payload.observacoes_internas, 1000),
+      observacoes: observacoesFinal,
       chave_idempotencia: cleanText(payload.codigo_reserva || reservaId, 160),
     };
 
@@ -966,17 +986,22 @@ async function encerrarReservaComEstado(
     motivo?: string;
   }
 ): Promise<Record<string, unknown>> {
-  const { actor } = await requireAuthenticatedActor(store, 'reservas:cancelar');
+  const { user, actor } = await requireAuthenticatedActor(store, 'reservas:cancelar');
+  const canFinanceParcelas =
+    checkPermissionOnUser(user, 'financeiro:ler') &&
+    checkPermissionOnUser(user, 'financeiro:escrever');
 
   const [resPaxList, parcelasList, participantesList] = await Promise.all([
     store.listDocs<ReservaPassageiroDoc>('reserva_passageiros', {
       filters: [{ field: 'id_reserva', op: '==', value: id_reserva }],
       limitCount: 100,
     }),
-    store.listDocs<Record<string, unknown>>('parcelas', {
-      filters: [{ field: 'id_origem', op: '==', value: id_reserva }],
-      limitCount: 100,
-    }),
+    canFinanceParcelas
+      ? store.listDocs<Record<string, unknown>>('parcelas', {
+          filters: [{ field: 'id_origem', op: '==', value: id_reserva }],
+          limitCount: 100,
+        })
+      : Promise.resolve([]),
     store.listDocs<Record<string, unknown>>('participantes', {
       filters: [{ field: 'id_reserva', op: '==', value: id_reserva }],
       limitCount: 100,
@@ -1054,15 +1079,17 @@ async function encerrarReservaComEstado(
       });
     }
 
-    for (const prc of parcelasList) {
-      if (
-        prc.status_parcela === 'PENDENTE' ||
-        prc.status_parcela === 'ATRASADA'
-      ) {
-        await tx.updateDoc('parcelas', String(prc.id), {
-          status_parcela: 'CANCELADA',
-          updatedAt: ts,
-        });
+    if (canFinanceParcelas) {
+      for (const prc of parcelasList) {
+        if (
+          prc.status_parcela === 'PENDENTE' ||
+          prc.status_parcela === 'ATRASADA'
+        ) {
+          await tx.updateDoc('parcelas', String(prc.id), {
+            status_parcela: 'CANCELADA',
+            updatedAt: ts,
+          });
+        }
       }
     }
 

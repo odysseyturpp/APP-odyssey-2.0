@@ -24,6 +24,7 @@ import type {
   SalvarCotacaoPayload,
 } from '../../types/odyssey';
 import { Button } from '../ui/button';
+import { CurrencyInput } from '../ui/currency-input';
 import {
   Dialog,
   DialogContent,
@@ -687,35 +688,32 @@ export function QuotesModule({
                         <>
                           <label className="text-[11px] text-slate-300 space-y-1">
                             <span>Custo fornecedor (R$)</span>
-                            <input
-                              type="number"
-                              step="0.01"
+                            <CurrencyInput
+                              allowEmpty
                               className="w-full rounded-lg border border-white/10 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-100"
-                              value={op.custo_fornecedor ?? 0}
-                              onChange={(e) => updateOptionField(idx, 'custo_fornecedor', Number(e.target.value))}
+                              value={op.custo_fornecedor || ''}
+                              onValueChange={(reais) => updateOptionField(idx, 'custo_fornecedor', reais)}
                             />
                           </label>
                           <label className="text-[11px] text-slate-300 space-y-1">
                             <span>Taxas adicionais (R$)</span>
-                            <input
-                              type="number"
-                              step="0.01"
+                            <CurrencyInput
+                              allowEmpty
                               className="w-full rounded-lg border border-white/10 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-100"
-                              value={op.taxa_adicional ?? 0}
-                              onChange={(e) => updateOptionField(idx, 'taxa_adicional', Number(e.target.value))}
+                              value={op.taxa_adicional || ''}
+                              onValueChange={(reais) => updateOptionField(idx, 'taxa_adicional', reais)}
                             />
                           </label>
                         </>
                       )}
                       <label className="text-[11px] text-slate-300 space-y-1">
                         <span>Preço de venda total (R$) *</span>
-                        <input
-                          type="number"
-                          step="0.01"
+                        <CurrencyInput
+                          allowEmpty
                           required
                           className="w-full rounded-lg border border-white/10 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-100"
-                          value={op.valor_venda_total}
-                          onChange={(e) => updateOptionField(idx, 'valor_venda_total', Number(e.target.value))}
+                          value={op.valor_venda_total || ''}
+                          onValueChange={(reais) => updateOptionField(idx, 'valor_venda_total', reais)}
                         />
                       </label>
                     </div>
@@ -787,13 +785,11 @@ export function QuotesModule({
                 </label>
                 <label className="text-xs text-slate-300 space-y-1">
                   <span>Desconto (R$)</span>
-                  <input
-                    type="number"
-                    step="0.01"
-                    min={0}
+                  <CurrencyInput
+                    allowEmpty
                     className="w-full rounded-lg border border-white/10 bg-slate-900/90 px-3 py-2 text-xs text-slate-100"
-                    value={convertDesconto}
-                    onChange={(e) => setConvertDesconto(Number(e.target.value))}
+                    value={convertDesconto || ''}
+                    onValueChange={(reais) => setConvertDesconto(reais)}
                   />
                 </label>
                 <label className="text-xs text-slate-300 space-y-1">

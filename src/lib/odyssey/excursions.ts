@@ -1,6 +1,7 @@
 import type {
   AtualizarExcursaoPayload,
   CriarExcursaoPayload,
+  ExcursaoCidadeRoteiro,
   ExcursaoDetalheResponse,
   ExcursaoRegistro,
   ModalidadeExcursao,
@@ -9,6 +10,7 @@ import type {
   VeiculoRegistro,
 } from '../../types/odyssey';
 import type { EventType, Excursion, Status } from './data';
+import { parsePtBrNumber } from './money';
 
 export interface ExcursionFormState {
   titulo: string;
@@ -31,6 +33,7 @@ export interface ExcursionFormState {
   observacoes_regras_especificas: string;
   regime_hospedagem_padrao: RegimeHospedagem | string;
   inclui_hospedagem_passageiros: boolean;
+  cidades_roteiro: ExcursaoCidadeRoteiro[];
   status: StatusExcursao;
   motivo_edicao: string;
 }
@@ -119,6 +122,46 @@ export function formatDateBr(value?: string | null): string {
   const m = iso.match(/^(\d{4})-(\d{2})-(\d{2})$/);
   if (!m) return value ? String(value) : '—';
   return `${m[3]}/${m[2]}/${m[1]}`;
+}
+
+export function calcularDuracaoDiasNoites(
+  dataSaida?: string | null,
+  dataRetorno?: string | null
+): { dias: number; noites: number } | null {
+  const sai = normalizeIsoDate(dataSaida);
+  const ret = normalizeIsoDate(dataRetorno);
+  if (!isValidIsoDate(sai) || !isValidIsoDate(ret)) return null;
+  if (ret < sai) return null;
+  if (ret === sai) return { dias: 1, noites: 0 };
+  const [ys, ms, ds] = sai.split('-').map(Number);
+  const [yr, mr, dr] = ret.split('-').map(Number);
+  const msSaida = Date.UTC(ys, ms - 1, ds);
+  const msRetorno = Date.UTC(yr, mr - 1, dr);
+  const noites = Math.max(0, Math.round((msRetorno - msSaida) / 86_400_000));
+  return { dias: noites + 1, noites };
+}
+
+export function normalizeCidadesRoteiro(
+  cidades?: ExcursaoCidadeRoteiro[]
+): ExcursaoCidadeRoteiro[] {
+  if (!Array.isArray(cidades)) return [];
+  return cidades
+    .map((item, idx) => ({
+      cidade: String(item.cidade || '').trim().slice(0, 140),
+      uf: String(item.uf || '')
+        .trim()
+        .toUpperCase()
+        .slice(0, 2),
+      ordem: idx + 1,
+      qtd_noites:
+        item.qtd_noites !== undefined &&
+        item.qtd_noites !== null &&
+        Number.isFinite(Number(item.qtd_noites))
+          ? Math.max(0, Math.trunc(Number(item.qtd_noites)))
+          : 0,
+      observacoes: String(item.observacoes || '').trim().slice(0, 300),
+    }))
+    .filter((item) => item.cidade.length > 0);
 }
 
 export function formatCurrencyBrl(value?: number | null): string {
@@ -235,6 +278,7 @@ export function createDefaultExcursionFormState(options?: {
     observacoes_regras_especificas: '',
     regime_hospedagem_padrao: 'NAO_APLICA',
     inclui_hospedagem_passageiros: false,
+    cidades_roteiro: [],
     status: 'ABERTA',
     motivo_edicao: '',
   };
@@ -247,10 +291,14 @@ export function formStateFromExcursionDetail(
   const primeiroEmbarque = detail.embarques.find(
     (eb) => eb.status !== 'CANCELADO'
   );
+  const rawSinal = Number(exc.sinal_minimo_percentual);
   const sinalPercent =
     exc.sinal_minimo_percentual !== undefined &&
-    exc.sinal_minimo_percentual !== null
-      ? Math.round(Number(exc.sinal_minimo_percentual) * 100)
+    exc.sinal_minimo_percentual !== null &&
+    Number.isFinite(rawSinal)
+      ? rawSinal <= 1
+        ? Math.round(rawSinal * 100)
+        : Math.round(rawSinal)
       : 30;
 
   return {
@@ -284,6 +332,7 @@ export function formStateFromExcursionDetail(
       exc.regime_hospedagem_padrao || 'NAO_APLICA'
     ),
     inclui_hospedagem_passageiros: Boolean(exc.inclui_hospedagem_passageiros),
+    cidades_roteiro: normalizeCidadesRoteiro(exc.cidades_roteiro),
     status: (exc.status || 'PLANEJAMENTO') as StatusExcursao,
     motivo_edicao: '',
   };
@@ -393,17 +442,18 @@ export function validateExcursionForm(
       'A meta planejada não pode superar a capacidade total.';
   }
 
-  const precoRaw = state.preco_venda_padrao.trim().replace(',', '.');
-  const precoNum = Number(precoRaw);
-  if (!precoRaw || !Number.isFinite(precoNum)) {
+  const precoRaw = state.preco_venda_padrao.trim();
+  const hasDigits = /\d/.test(precoRaw);
+  const precoNum = hasDigits ? parsePtBrNumber(precoRaw) : Number.NaN;
+  if (!precoRaw || !hasDigits || !Number.isFinite(precoNum)) {
     errors.preco_venda_padrao = 'Informe um valor por passageiro válido.';
   } else if (precoNum < 0) {
     errors.preco_venda_padrao =
       'O valor por passageiro não pode ser negativo.';
   }
 
-  const sinalRaw = state.sinal_minimo_percentual.trim().replace(',', '.');
-  const sinalNum = sinalRaw === '' ? 30 : Number(sinalRaw);
+  const sinalRaw = state.sinal_minimo_percentual.trim();
+  const sinalNum = sinalRaw === '' ? 30 : parsePtBrNumber(sinalRaw);
   if (!Number.isFinite(sinalNum) || sinalNum < 0 || sinalNum > 100) {
     errors.sinal_minimo_percentual =
       'O sinal mínimo deve estar entre 0% e 100%.';
@@ -446,6 +496,7 @@ export function buildCriarExcursaoPayload(
     observacoes_regras_especificas: state.observacoes_regras_especificas.trim(),
     inclui_hospedagem_passageiros: state.inclui_hospedagem_passageiros,
     regime_hospedagem_padrao: state.regime_hospedagem_padrao || 'NAO_APLICA',
+    cidades_roteiro: normalizeCidadesRoteiro(state.cidades_roteiro),
     status: state.status === 'ABERTA' ? 'ABERTA' : 'PLANEJAMENTO',
     embarques: state.id_ponto_embarque
       ? [
@@ -521,6 +572,7 @@ export function buildAtualizarExcursaoPayload(
     observacoes_regras_especificas: state.observacoes_regras_especificas.trim(),
     inclui_hospedagem_passageiros: state.inclui_hospedagem_passageiros,
     regime_hospedagem_padrao: state.regime_hospedagem_padrao || 'NAO_APLICA',
+    cidades_roteiro: normalizeCidadesRoteiro(state.cidades_roteiro),
     status: state.status,
     embarques: embarquesPayload,
     motivo:

@@ -1,6 +1,7 @@
 import {
   collection,
   deleteDoc,
+  deleteField,
   doc,
   getDoc,
   getDocs,
@@ -76,6 +77,7 @@ export interface OdysseyStore {
   readonly kind: 'firestore' | 'memory';
   getAuthContext(): Promise<OdysseyAuthContext | null>;
   serverTimestampValue(): unknown;
+  deleteFieldValue(): unknown;
   nowIso(): string;
   getDoc<T = Record<string, unknown>>(
     collectionName: string,
@@ -112,15 +114,31 @@ export function stripUndefined<T extends Record<string, unknown>>(obj: T): T {
   return out as T;
 }
 
+const timestampFieldsMap = new WeakMap<object, Set<string>>();
+
+export function hasTimestampField(docObj: unknown, field: string): boolean {
+  if (!docObj || typeof docObj !== 'object') return false;
+  return timestampFieldsMap.get(docObj)?.has(field) ?? false;
+}
+
+function markTimestampFields(docObj: object, fields: Iterable<string>): void {
+  const set = new Set<string>(fields);
+  if (set.size > 0) {
+    timestampFieldsMap.set(docObj, set);
+  }
+}
+
 export function normalizeDocValues<T = Record<string, unknown>>(
   raw: Record<string, unknown> | undefined | null,
   fallbackId?: string
 ): T | null {
   if (!raw) return null;
   const out: Record<string, unknown> = {};
+  const tsFields: string[] = [];
   for (const [key, value] of Object.entries(raw)) {
     if (value instanceof Timestamp) {
       out[key] = value.toDate().toISOString();
+      tsFields.push(key);
     } else if (
       value &&
       typeof value === 'object' &&
@@ -128,6 +146,7 @@ export function normalizeDocValues<T = Record<string, unknown>>(
       typeof (value as { toDate?: unknown }).toDate === 'function'
     ) {
       out[key] = (value as { toDate: () => Date }).toDate().toISOString();
+      tsFields.push(key);
     } else {
       out[key] = value;
     }
@@ -135,6 +154,7 @@ export function normalizeDocValues<T = Record<string, unknown>>(
   if (fallbackId && !out.id) {
     out.id = fallbackId;
   }
+  markTimestampFields(out, tsFields);
   return out as T;
 }
 
@@ -168,6 +188,10 @@ export class FirestoreWebStore implements OdysseyStore {
 
   serverTimestampValue(): unknown {
     return serverTimestamp();
+  }
+
+  deleteFieldValue(): unknown {
+    return deleteField();
   }
 
   nowIso(): string {
@@ -346,6 +370,7 @@ export class FirestoreWebStore implements OdysseyStore {
 }
 
 const SERVER_TIMESTAMP_SENTINEL = { __serverTimestamp: true };
+const DELETE_FIELD_SENTINEL = { __deleteField: true };
 
 /**
  * Implementação em memória com semântica transacional estrita (leitura antes de escrita,
@@ -354,6 +379,7 @@ const SERVER_TIMESTAMP_SENTINEL = { __serverTimestamp: true };
 export class InMemoryFirestoreStore implements OdysseyStore {
   public readonly kind = 'memory' as const;
   private collections = new Map<string, Map<string, Record<string, unknown>>>();
+  private timestampFields = new Map<string, Set<string>>();
   private versions = new Map<string, number>();
   private authContext: OdysseyAuthContext | null = null;
   private txLock: Promise<void> = Promise.resolve();
@@ -375,25 +401,37 @@ export class InMemoryFirestoreStore implements OdysseyStore {
     return SERVER_TIMESTAMP_SENTINEL;
   }
 
+  deleteFieldValue(): unknown {
+    return DELETE_FIELD_SENTINEL;
+  }
+
   nowIso(): string {
     this.fakeNowMs += 1;
     return new Date(this.fakeNowMs).toISOString();
   }
 
-  private resolveSentinels(
-    obj: Record<string, unknown>,
-    nowStr: string
-  ): Record<string, unknown> {
-    const out: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(obj)) {
+  private applyPatchOrData(
+    base: Record<string, unknown> | null,
+    incoming: Record<string, unknown>,
+    nowStr: string,
+    existingTsFields?: Set<string>
+  ): { doc: Record<string, unknown>; tsFields: Set<string> } {
+    const out: Record<string, unknown> = base ? structuredClone(base) : {};
+    const tsFields = new Set<string>(existingTsFields ?? []);
+    for (const [k, v] of Object.entries(incoming)) {
       if (v === undefined) continue;
-      if (v === SERVER_TIMESTAMP_SENTINEL) {
+      if (v === DELETE_FIELD_SENTINEL) {
+        delete out[k];
+        tsFields.delete(k);
+      } else if (v === SERVER_TIMESTAMP_SENTINEL) {
         out[k] = nowStr;
+        tsFields.add(k);
       } else {
         out[k] = structuredClone(v);
+        tsFields.delete(k);
       }
     }
-    return out;
+    return { doc: out, tsFields };
   }
 
   private getCol(name: string): Map<string, Record<string, unknown>> {
@@ -409,12 +447,26 @@ export class InMemoryFirestoreStore implements OdysseyStore {
     return `${collectionName}/${id}`;
   }
 
+  private cloneWithTsMeta<T>(
+    collectionName: string,
+    id: string,
+    docData: Record<string, unknown> | undefined
+  ): T | null {
+    if (!docData) return null;
+    const cloned = structuredClone(docData);
+    const tsSet = this.timestampFields.get(this.keyOf(collectionName, id));
+    if (tsSet) {
+      markTimestampFields(cloned, tsSet);
+    }
+    return cloned as T;
+  }
+
   async getDoc<T = Record<string, unknown>>(
     collectionName: string,
     id: string
   ): Promise<T | null> {
     const docData = this.getCol(collectionName).get(id);
-    return docData ? (structuredClone(docData) as T) : null;
+    return this.cloneWithTsMeta<T>(collectionName, id, docData);
   }
 
   async listDocs<T = Record<string, unknown>>(
@@ -423,7 +475,7 @@ export class InMemoryFirestoreStore implements OdysseyStore {
   ): Promise<T[]> {
     const col = this.getCol(collectionName);
     const items: T[] = [];
-    for (const value of col.values()) {
+    for (const [docId, value] of col.entries()) {
       let match = true;
       for (const f of options?.filters ?? []) {
         const fieldVal = value[f.field];
@@ -441,7 +493,8 @@ export class InMemoryFirestoreStore implements OdysseyStore {
         if (!match) break;
       }
       if (match) {
-        items.push(structuredClone(value) as T);
+        const cloned = this.cloneWithTsMeta<T>(collectionName, docId, value);
+        if (cloned) items.push(cloned);
       }
       if (items.length >= (options?.limitCount ?? 500)) {
         break;
@@ -456,9 +509,10 @@ export class InMemoryFirestoreStore implements OdysseyStore {
     data: Record<string, unknown>
   ): Promise<void> {
     const nowStr = this.nowIso();
-    const resolved = this.resolveSentinels(data, nowStr);
+    const { doc: resolved, tsFields } = this.applyPatchOrData(null, data, nowStr);
     this.getCol(collectionName).set(id, resolved);
     const k = this.keyOf(collectionName, id);
+    this.timestampFields.set(k, tsFields);
     this.versions.set(k, (this.versions.get(k) ?? 0) + 1);
   }
 
@@ -476,15 +530,22 @@ export class InMemoryFirestoreStore implements OdysseyStore {
       );
     }
     const nowStr = this.nowIso();
-    const resolvedPatch = this.resolveSentinels(patch, nowStr);
-    col.set(id, { ...structuredClone(existing), ...resolvedPatch });
     const k = this.keyOf(collectionName, id);
+    const { doc: merged, tsFields } = this.applyPatchOrData(
+      existing,
+      patch,
+      nowStr,
+      this.timestampFields.get(k)
+    );
+    col.set(id, merged);
+    this.timestampFields.set(k, tsFields);
     this.versions.set(k, (this.versions.get(k) ?? 0) + 1);
   }
 
   async deleteDoc(collectionName: string, id: string): Promise<void> {
     this.getCol(collectionName).delete(id);
     const k = this.keyOf(collectionName, id);
+    this.timestampFields.delete(k);
     this.versions.set(k, (this.versions.get(k) ?? 0) + 1);
   }
 
@@ -522,7 +583,7 @@ export class InMemoryFirestoreStore implements OdysseyStore {
           const k = this.keyOf(collectionName, id);
           readVersions.set(k, this.versions.get(k) ?? 0);
           const d = this.getCol(collectionName).get(id);
-          return d ? (structuredClone(d) as D) : null;
+          return this.cloneWithTsMeta<D>(collectionName, id, d);
         },
         setDoc: async (
           collectionName: string,
@@ -570,7 +631,13 @@ export class InMemoryFirestoreStore implements OdysseyStore {
       for (const op of stagedWrites) {
         const k = this.keyOf(op.col, op.id);
         if (op.type === 'set') {
-          this.getCol(op.col).set(op.id, this.resolveSentinels(op.data, nowStr));
+          const { doc: resolved, tsFields } = this.applyPatchOrData(
+            null,
+            op.data,
+            nowStr
+          );
+          this.getCol(op.col).set(op.id, resolved);
+          this.timestampFields.set(k, tsFields);
         } else if (op.type === 'update') {
           const existing = this.getCol(op.col).get(op.id);
           if (!existing) {
@@ -579,12 +646,17 @@ export class InMemoryFirestoreStore implements OdysseyStore {
               `Documento ${op.col}/${op.id} não encontrado na transação.`
             );
           }
-          this.getCol(op.col).set(op.id, {
-            ...structuredClone(existing),
-            ...this.resolveSentinels(op.patch, nowStr),
-          });
+          const { doc: merged, tsFields } = this.applyPatchOrData(
+            existing,
+            op.patch,
+            nowStr,
+            this.timestampFields.get(k)
+          );
+          this.getCol(op.col).set(op.id, merged);
+          this.timestampFields.set(k, tsFields);
         } else if (op.type === 'delete') {
           this.getCol(op.col).delete(op.id);
+          this.timestampFields.delete(k);
         }
         this.versions.set(k, (this.versions.get(k) ?? 0) + 1);
       }

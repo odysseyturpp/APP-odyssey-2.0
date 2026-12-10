@@ -37,6 +37,20 @@
       },
       "required": ["uid", "id_usuario", "email", "createdAt"]
     },
+    "MasterBootstrapLock": {
+      "title": "MasterBootstrapLock",
+      "description": "Sentinela imutável de inicialização única do Proprietário Master",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "master_uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "master_user_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "master_email": { "type": "string", "format": "email", "maxLength": 180 },
+        "initialized_at": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "master_uid", "master_user_id", "master_email", "initialized_at", "createdAt"]
+    },
     "PerfilAcesso": {
       "title": "PerfilAcesso",
       "description": "Definição de perfil RBAC e suas permissões base",
@@ -277,6 +291,9 @@
         "qtd_assentos_fisicos_passageiros": { "type": "integer" },
         "qtd_assentos_bloqueados": { "type": "integer" },
         "assentos_reservados_count": { "type": "integer" },
+        "qtd_minima_viabilidade": { "type": "integer" },
+        "qtd_base_planejada": { "type": "integer" },
+        "cidades_roteiro": { "type": "array" },
         "preco_venda_padrao_centavos": { "type": "integer" },
         "status": { "type": "string", "enum": ["PLANEJADA", "ABERTA", "CONFIRMADA", "EM_ANDAMENTO", "CONCLUIDA", "CANCELADA"] },
         "createdAt": { "type": "string", "format": "date-time" },
@@ -401,6 +418,7 @@
       "properties": {
         "id": { "type": "string" },
         "id_excursao": { "type": "string" },
+        "id_servico_catalogo": { "type": "string" },
         "nome_servico": { "type": "string" },
         "incluso": { "type": "boolean" },
         "valor_adicional_centavos": { "type": "integer" },
@@ -543,10 +561,15 @@
       "properties": {
         "id": { "type": "string" },
         "id_excursao": { "type": "string" },
+        "grupo_categoria": { "type": "string" },
+        "combustivel_incluso": { "type": "boolean" },
+        "qtd_pessoas": { "type": "integer" },
+        "qtd_noites": { "type": "integer" },
         "categoria": { "type": "string" },
-        "tipo_custo": { "type": "string", "enum": ["FIXO", "VARIAVEL"] },
+        "tipo_custo": { "type": "string", "enum": ["FIXO", "VARIAVEL", "VARIAVEL_PASSAGEIRO"] },
         "descricao": { "type": "string" },
         "valor_centavos": { "type": "integer" },
+        "valor_realizado_centavos": { "type": "integer" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "id_excursao", "categoria", "tipo_custo", "valor_centavos", "updatedAt"]
@@ -645,6 +668,7 @@
         "preco_referencia_venda_centavos": { "type": "integer" },
         "custo_referencia_fornecedor_centavos": { "type": "integer" },
         "id_fornecedor_principal": { "type": "string" },
+        "passeios_inclusos": { "type": "array" },
         "status": { "type": "string", "enum": ["ATIVO", "INATIVO"] },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
@@ -669,16 +693,22 @@
     },
     "ServicoCatalogo": {
       "title": "ServicoCatalogo",
-      "description": "Serviços avulsos comercializados pela agência (seguros, passeios, transfers)",
+      "description": "Passeios e serviços avulsos comercializados pela agência",
       "type": "object",
       "properties": {
         "id": { "type": "string" },
         "titulo": { "type": "string" },
         "categoria": { "type": "string" },
+        "destino": { "type": "string" },
+        "uf": { "type": "string" },
+        "duracao_horas": { "type": "number" },
+        "inclui_transporte": { "type": "boolean" },
         "id_fornecedor": { "type": "string" },
         "preco_venda_centavos": { "type": "integer" },
         "custo_neto_centavos": { "type": "integer" },
+        "observacoes": { "type": "string" },
         "status": { "type": "string", "enum": ["ATIVO", "INATIVO"] },
+        "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "titulo", "preco_venda_centavos", "status", "updatedAt"]
@@ -870,6 +900,7 @@
   "firestore": {
     "/usuarios/{usuarioId}": { "schema": { "$ref": "#/entities/Usuario" }, "description": "Usuários e controle RBAC" },
     "/auth_uid_index/{uid}": { "schema": { "$ref": "#/entities/AuthUidIndex" }, "description": "Vínculo seguro UID → usuário" },
+    "/sistema_bootstrap/{lockId}": { "schema": { "$ref": "#/entities/MasterBootstrapLock" }, "description": "Trava imutável de bootstrap único do Proprietário Master" },
     "/perfis/{perfilId}": { "schema": { "$ref": "#/entities/PerfilAcesso" }, "description": "Perfis de acesso RBAC" },
     "/permissoes/{permissaoId}": { "schema": { "$ref": "#/entities/PermissaoCatalogo" }, "description": "Permissões granulares do sistema" },
     "/clientes/{clienteId}": { "schema": { "$ref": "#/entities/Cliente" }, "description": "Cadastro central de pessoas e clientes" },

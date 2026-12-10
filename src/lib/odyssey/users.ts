@@ -16,6 +16,11 @@ export const PERFIL_LABELS: Record<PerfilUsuario, string> = {
   CONSULTA: 'Consulta',
 };
 
+export function formatPerfil(perfil?: PerfilUsuario | string | null): string {
+  if (!perfil) return 'Sem perfil';
+  return PERFIL_LABELS[perfil as PerfilUsuario] ?? String(perfil).replace(/_/g, ' ');
+}
+
 export const PERFIL_DESCRIPTIONS: Record<PerfilUsuario, string> = {
   PROPRIETARIO_MASTER:
     'Autoridade máxima da agência. Perfil único, criado apenas na configuração inicial.',

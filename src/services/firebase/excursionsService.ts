@@ -27,6 +27,7 @@ import type {
   CriarSimulacaoOcupacaoPayload,
   EmbarqueExcursaoRegistro,
   ExcursaoCancelamentoResponse,
+  ExcursaoCidadeRoteiro,
   ExcursaoDetalheResponse,
   ExcursaoRegistro,
   ListarExcursoesPayload,
@@ -70,6 +71,7 @@ export interface ExcursaoDoc {
   assentos_reservados_count?: number;
   qtd_minima_viabilidade?: number;
   qtd_base_planejada?: number;
+  cidades_roteiro?: ExcursaoCidadeRoteiro[];
   preco_venda_padrao_centavos: number;
   sinal_minimo_percentual?: number;
   data_limite_quitacao?: string;
@@ -80,6 +82,31 @@ export interface ExcursaoDoc {
   status: string;
   createdAt?: string;
   updatedAt?: string;
+}
+
+function sanitizeCidadesRoteiro(
+  cidades?: ExcursaoCidadeRoteiro[]
+): ExcursaoCidadeRoteiro[] {
+  if (!Array.isArray(cidades)) return [];
+  const result: ExcursaoCidadeRoteiro[] = [];
+  for (const item of cidades.slice(0, 25)) {
+    const cidade = cleanText(item?.cidade, 140);
+    if (!cidade) continue;
+    const entry: ExcursaoCidadeRoteiro = {
+      cidade,
+      uf: cleanText(item?.uf, 2).toUpperCase(),
+      ordem: result.length + 1,
+      qtd_noites:
+        item?.qtd_noites !== undefined &&
+        item?.qtd_noites !== null &&
+        Number.isFinite(Number(item.qtd_noites))
+          ? Math.max(0, Math.trunc(Number(item.qtd_noites)))
+          : 0,
+      observacoes: cleanText(item?.observacoes, 300),
+    };
+    result.push(entry);
+  }
+  return result;
 }
 
 export interface AssentoDoc {
@@ -138,6 +165,10 @@ interface CustoDoc {
   id: string;
   id_excursao: string;
   id_fornecedor?: string;
+  grupo_categoria?: string;
+  combustivel_incluso?: boolean;
+  qtd_pessoas?: number;
+  qtd_noites?: number;
   categoria: string;
   subtipo_aplicacao?: string;
   tipo_custo: 'FIXO' | 'VARIAVEL' | 'VARIAVEL_PASSAGEIRO';
@@ -146,6 +177,7 @@ interface CustoDoc {
   valor_centavos: number;
   valor_unitario_previsto_centavos?: number;
   fator_quantidade?: number;
+  valor_realizado_centavos?: number;
   data_contratacao_prevista?: string;
   data_vencimento_prevista?: string;
   observacoes?: string;
@@ -312,6 +344,8 @@ export function mapExcursaoDocToDto(
     qtd_assentos_veiculo:
       exc.qtd_assentos_fisicos_passageiros ?? veiculo?.qtd_assentos_fisicos_passageiros ?? exc.capacidade_legal_passageiros,
     qtd_base_planejada: exc.qtd_base_planejada ?? exc.qtd_minima_viabilidade ?? exc.capacidade_legal_passageiros,
+    qtd_minima_viabilidade: exc.qtd_minima_viabilidade ?? exc.qtd_base_planejada ?? exc.capacidade_legal_passageiros,
+    cidades_roteiro: Array.isArray(exc.cidades_roteiro) ? exc.cidades_roteiro : [],
     preco_venda_padrao: fromCentavos(exc.preco_venda_padrao_centavos),
     sinal_minimo_percentual: exc.sinal_minimo_percentual ?? 30,
     data_limite_quitacao: exc.data_limite_quitacao || '',
@@ -723,6 +757,9 @@ export async function detalharExcursao(
     .map((s) => ({
       id: String(s.id),
       id_excursao,
+      ...(s.id_servico_catalogo
+        ? { id_servico_catalogo: String(s.id_servico_catalogo) }
+        : {}),
       categoria_servico: String(s.categoria_servico || 'GERAL'),
       nome_item: String(s.nome_servico || ''),
       esta_incluido: Boolean(s.incluso),
@@ -791,6 +828,7 @@ export async function detalharExcursao(
           c.valor_unitario_previsto_centavos ?? c.valor_centavos
         ),
         valor_total_previsto: fromCentavos(c.valor_centavos),
+        valor_realizado: fromCentavos(c.valor_realizado_centavos ?? 0),
       }))
     : undefined;
 
@@ -971,8 +1009,12 @@ export async function criarExcursao(
       qtd_assentos_fisicos_passageiros: qtdFisicos,
       qtd_assentos_bloqueados: 0,
       assentos_reservados_count: 0,
-      qtd_minima_viabilidade: Math.max(1, Math.trunc(Number(payload.qtd_base_planejada || capLegal))),
+      qtd_minima_viabilidade: Math.max(
+        1,
+        Math.trunc(Number(payload.qtd_minima_viabilidade ?? payload.qtd_base_planejada ?? capLegal))
+      ),
       qtd_base_planejada: Math.max(1, Math.trunc(Number(payload.qtd_base_planejada || capLegal))),
+      cidades_roteiro: sanitizeCidadesRoteiro(payload.cidades_roteiro),
       preco_venda_padrao_centavos: precoCentavos,
       sinal_minimo_percentual: Number(payload.sinal_minimo_percentual ?? 30),
       data_limite_quitacao: cleanText(payload.data_limite_quitacao, 24),
@@ -1149,6 +1191,21 @@ export async function atualizarExcursao(
         Number(payload.qtd_base_planejada ?? existing.qtd_base_planejada ?? existing.capacidade_legal_passageiros)
       )
     ),
+    qtd_minima_viabilidade: Math.max(
+      1,
+      Math.trunc(
+        Number(
+          payload.qtd_minima_viabilidade ??
+            payload.qtd_base_planejada ??
+            existing.qtd_minima_viabilidade ??
+            existing.qtd_base_planejada ??
+            existing.capacidade_legal_passageiros
+        )
+      )
+    ),
+    ...(payload.cidades_roteiro !== undefined
+      ? { cidades_roteiro: sanitizeCidadesRoteiro(payload.cidades_roteiro) }
+      : {}),
     preco_venda_padrao_centavos:
       payload.preco_venda_padrao !== undefined
         ? toCentavos(payload.preco_venda_padrao)
@@ -1330,9 +1387,11 @@ export async function salvarServicosExcursao(
       continue;
     }
     const id = raw.id ? String(raw.id) : generateId('srv');
-    const docData = {
+    const idCatalogo = cleanText(raw.id_servico_catalogo, 128);
+    const docData: Record<string, unknown> = {
       id,
       id_excursao: payload.id_excursao,
+      ...(idCatalogo ? { id_servico_catalogo: idCatalogo } : {}),
       categoria_servico: cleanText(raw.categoria_servico || 'GERAL', 60),
       nome_servico: cleanText(raw.nome_item ?? raw.nome_servico ?? 'Serviço', 180),
       incluso: Boolean(raw.esta_incluido ?? raw.incluso ?? true),
@@ -1466,14 +1525,44 @@ export async function salvarCustoExcursao(
   }
 
   const unitCent = toCentavos(payload.valor_unitario_previsto);
-  const fator = Math.max(0.01, Number(payload.fator_quantidade ?? 1));
+  if (unitCent < 0) {
+    throw new OdysseyServiceError(
+      'VALIDACAO_CUSTO',
+      'O valor previsto do custo não pode ser negativo.'
+    );
+  }
+  const grupo = cleanText(payload.grupo_categoria || 'OUTROS', 40).toUpperCase();
+  const qtdPessoas =
+    payload.qtd_pessoas !== undefined && payload.qtd_pessoas !== null
+      ? Math.max(1, Math.trunc(Number(payload.qtd_pessoas)))
+      : undefined;
+  const qtdNoites =
+    payload.qtd_noites !== undefined && payload.qtd_noites !== null
+      ? Math.max(1, Math.trunc(Number(payload.qtd_noites)))
+      : undefined;
+  const fator =
+    grupo === 'PERNOITE_ALIMENTACAO_EQUIPE' &&
+    qtdPessoas !== undefined &&
+    qtdNoites !== undefined
+      ? qtdPessoas * qtdNoites
+      : Math.max(0.01, Number(payload.fator_quantidade ?? 1));
   const totalCent = Math.round(unitCent * fator);
+  const realizadoCent =
+    payload.valor_realizado !== undefined && payload.valor_realizado !== null
+      ? Math.max(0, toCentavos(payload.valor_realizado))
+      : 0;
 
   const id = payload.id ? cleanText(payload.id, 128) : generateId('cst');
   const docData: CustoDoc = {
     id,
     id_excursao: exc.id,
     id_fornecedor: cleanText(payload.id_fornecedor, 128),
+    grupo_categoria: grupo,
+    ...(payload.combustivel_incluso !== undefined
+      ? { combustivel_incluso: Boolean(payload.combustivel_incluso) }
+      : {}),
+    ...(qtdPessoas !== undefined ? { qtd_pessoas: qtdPessoas } : {}),
+    ...(qtdNoites !== undefined ? { qtd_noites: qtdNoites } : {}),
     categoria: cleanText(payload.categoria, 80),
     subtipo_aplicacao: cleanText(payload.subtipo_aplicacao, 60),
     tipo_custo: payload.tipo_custo,
@@ -1482,6 +1571,7 @@ export async function salvarCustoExcursao(
     valor_centavos: totalCent,
     valor_unitario_previsto_centavos: unitCent,
     fator_quantidade: fator,
+    valor_realizado_centavos: realizadoCent,
     data_contratacao_prevista: cleanText(payload.data_contratacao_prevista, 24),
     data_vencimento_prevista: cleanText(payload.data_vencimento_prevista, 24),
     observacoes: cleanText(payload.observacoes, 1000),
@@ -1504,6 +1594,7 @@ export async function salvarCustoExcursao(
       ...docData,
       valor_unitario_previsto: fromCentavos(unitCent),
       valor_total_previsto: fromCentavos(totalCent),
+      valor_realizado: fromCentavos(realizadoCent),
     },
   };
 }

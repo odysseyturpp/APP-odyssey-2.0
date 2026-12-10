@@ -22,6 +22,7 @@ import type {
   VeiculoRegistro,
 } from '../../types/odyssey';
 import { Button } from '../ui/button';
+import { CityAutocomplete } from '../ui/city-autocomplete';
 import {
   Dialog,
   DialogContent,
@@ -577,10 +578,15 @@ export function SuppliersModule({ user, onBackToDashboard }: SuppliersModuleProp
               </label>
               <label className="space-y-1 text-xs text-slate-300">
                 <span>Cidade / UF</span>
-                <input
+                <CityAutocomplete
+                  valueFormat="city_uf"
+                  placeholder="Ex.: São Paulo/SP"
                   className="w-full rounded-lg border border-white/10 bg-slate-900 px-3 py-2 text-xs text-slate-100"
                   value={fornForm.cidade_uf || ''}
-                  onChange={(e) => setFornForm({ ...fornForm, cidade_uf: e.target.value })}
+                  onChange={(val) => setFornForm({ ...fornForm, cidade_uf: val })}
+                  onSelectCity={(city) =>
+                    setFornForm({ ...fornForm, cidade_uf: `${city.nome}/${city.uf}` })
+                  }
                 />
               </label>
               <label className="space-y-1 text-xs text-slate-300 sm:col-span-2">
@@ -705,11 +711,16 @@ export function SuppliersModule({ user, onBackToDashboard }: SuppliersModuleProp
               </label>
               <label className="space-y-1 text-xs text-slate-300">
                 <span>Cidade *</span>
-                <input
+                <CityAutocomplete
                   required
+                  placeholder="Ex.: Presidente Prudente"
                   className="w-full rounded-lg border border-white/10 bg-slate-900 px-3 py-2 text-xs text-slate-100"
                   value={ptForm.cidade}
-                  onChange={(e) => setPtForm({ ...ptForm, cidade: e.target.value })}
+                  ufValue={ptForm.uf}
+                  onChange={(val) => setPtForm({ ...ptForm, cidade: val })}
+                  onSelectCity={(city) =>
+                    setPtForm({ ...ptForm, cidade: city.nome, uf: city.uf })
+                  }
                 />
               </label>
               <label className="space-y-1 text-xs text-slate-300">

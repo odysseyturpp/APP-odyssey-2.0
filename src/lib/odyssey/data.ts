@@ -99,6 +99,7 @@ export const dateLabel = (
 export const sectionNames = {
   '/': 'Visão geral',
   '/excursoes': 'Excursões',
+  '/passeios': 'Passeios',
   '/produtos': 'Produtos e pacotes',
   '/clientes': 'Clientes',
   '/crm': 'CRM',
@@ -115,6 +116,7 @@ export type SectionPath = keyof typeof sectionNames;
 export const sectionPermissions: Record<SectionPath, PermissaoSistema[]> = {
   '/': [],
   '/excursoes': ['excursoes:ler'],
+  '/passeios': ['produtos:ler', 'excursoes:ler'],
   '/produtos': ['produtos:ler'],
   '/clientes': ['clientes:ler', 'passageiros:ler'],
   '/crm': ['crm:ler'],

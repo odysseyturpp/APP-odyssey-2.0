@@ -62,6 +62,11 @@ const SuppliersModule = lazy(() =>
     default: m.SuppliersModule,
   }))
 );
+const ToursModule = lazy(() =>
+  import('./components/odyssey/tours-module').then((m) => ({
+    default: m.ToursModule,
+  }))
+);
 import {
   buildDiagnosticFromConfigOrError,
   executeConnectionDiagnostic,
@@ -446,6 +451,11 @@ export default function App() {
               }}
               initialDetailExcursionId={detailExcursionId}
               onDetailContextConsumed={() => setDetailExcursionId(null)}
+            />
+          ) : activePath === '/passeios' ? (
+            <ToursModule
+              user={user}
+              onBackToDashboard={() => setActivePath('/')}
             />
           ) : activePath === '/produtos' ? (
             <ProductsModule

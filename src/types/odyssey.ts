@@ -319,9 +319,58 @@ export interface RoteiroItemExcursaoRegistro {
   [key: string]: unknown;
 }
 
+export interface ExcursaoCidadeRoteiro {
+  cidade: string;
+  uf?: string;
+  ordem: number;
+  qtd_noites?: number;
+  observacoes?: string;
+}
+
+export interface PasseioInclusoRef {
+  id: string;
+  titulo: string;
+}
+
+export interface PasseioCatalogoRegistro {
+  id: string;
+  titulo: string;
+  categoria: string;
+  destino?: string;
+  uf?: string;
+  duracao_horas?: number;
+  inclui_transporte?: boolean;
+  id_fornecedor?: string;
+  fornecedor_nome?: string;
+  preco_venda: number;
+  custo_neto?: number;
+  descricao?: string;
+  observacoes?: string;
+  status: 'ATIVO' | 'INATIVO';
+  criado_em?: string;
+  atualizado_em?: string;
+}
+
+export interface SalvarPasseioPayload {
+  id?: string;
+  titulo: string;
+  categoria?: string;
+  destino?: string;
+  uf?: string;
+  duracao_horas?: number;
+  inclui_transporte?: boolean;
+  id_fornecedor?: string;
+  preco_venda: number;
+  custo_neto?: number;
+  descricao?: string;
+  observacoes?: string;
+  status?: 'ATIVO' | 'INATIVO';
+}
+
 export interface ServicoExcursaoRegistro {
   id: string;
   id_excursao?: string;
+  id_servico_catalogo?: string;
   categoria_servico?: string;
   nome_item: string;
   esta_incluido?: boolean;
@@ -417,6 +466,8 @@ export interface ExcursaoRegistro {
   capacidade_legal_passageiros: number;
   qtd_assentos_veiculo?: number;
   qtd_base_planejada: number;
+  qtd_minima_viabilidade?: number;
+  cidades_roteiro?: ExcursaoCidadeRoteiro[];
   preco_venda_padrao: number;
   sinal_minimo_percentual?: number;
   data_limite_quitacao?: string;
@@ -499,6 +550,8 @@ export interface CriarExcursaoPayload {
   observacoes_regras_especificas?: string;
   capacidade_legal_passageiros?: number;
   qtd_base_planejada: number;
+  qtd_minima_viabilidade?: number;
+  cidades_roteiro?: ExcursaoCidadeRoteiro[];
   orcamento_inicial_congelado?: number;
   preco_venda_padrao: number;
   sinal_minimo_percentual?: number;
@@ -536,6 +589,8 @@ export interface AtualizarExcursaoPayload {
   observacoes_regras_especificas?: string;
   capacidade_legal_passageiros?: number;
   qtd_base_planejada?: number;
+  qtd_minima_viabilidade?: number;
+  cidades_roteiro?: ExcursaoCidadeRoteiro[];
   preco_venda_padrao?: number;
   sinal_minimo_percentual?: number;
   data_limite_quitacao?: string;
@@ -571,10 +626,20 @@ export interface BloquearAssentoPayload {
   motivo_bloqueio?: string;
 }
 
+export type CustoGrupoCategoria =
+  | 'TRANSPORTE'
+  | 'MOTORISTA_EQUIPE'
+  | 'PERNOITE_ALIMENTACAO_EQUIPE'
+  | 'OUTROS';
+
 export interface SalvarCustoExcursaoPayload {
   id?: string;
   id_excursao: string;
   id_fornecedor?: string;
+  grupo_categoria?: CustoGrupoCategoria | string;
+  combustivel_incluso?: boolean;
+  qtd_pessoas?: number;
+  qtd_noites?: number;
   categoria: string;
   subtipo_aplicacao?: string;
   descricao: string;
@@ -582,6 +647,7 @@ export interface SalvarCustoExcursaoPayload {
   unidade_medida?: string;
   valor_unitario_previsto: number;
   fator_quantidade?: number;
+  valor_realizado?: number;
   data_contratacao_prevista?: string;
   data_vencimento_prevista?: string;
   observacoes?: string;
@@ -669,6 +735,11 @@ export interface CriarPreReservaPayload {
   motivo_desconto?: string;
   valor_sinal_previsto?: number;
   observacoes_internas?: string;
+  passeios_adicionais?: Array<{
+    id: string;
+    titulo: string;
+    valor_referencia?: number;
+  }>;
   status_inicial?: 'PRE_RESERVA' | 'AGUARDANDO_SINAL';
   passageiros: Array<{
     id_passageiro: string;
@@ -1017,6 +1088,7 @@ export interface ProdutoPacoteRegistro {
   margem_referencia_percentual?: number;
   id_fornecedor_principal?: string;
   fornecedor_principal_nome?: string;
+  passeios_inclusos?: PasseioInclusoRef[];
   tarifas_fornecedores?: ProdutoFornecedorTarifaRegistro[];
   status: string;
 }
@@ -1039,7 +1111,21 @@ export interface SalvarProdutoPayload {
   preco_referencia_venda?: number;
   custo_referencia_fornecedor?: number;
   id_fornecedor_principal?: string;
+  passeios_inclusos?: PasseioInclusoRef[];
   status?: 'ATIVO' | 'INATIVO';
+}
+
+export interface ExcluirProdutoResult {
+  ok: boolean;
+  excluido: boolean;
+  id: string;
+  motivo_bloqueio?: string;
+  dependencias?: {
+    vendas: number;
+    tarifas: number;
+    cotacoes: number;
+    leads: number;
+  };
 }
 
 export interface SalvarProdutoFornecedorTarifaPayload {

@@ -20,7 +20,11 @@ import {
   normalizeEmail,
 } from './helpers';
 import { appendAuditRecord, requireAuthenticatedActor } from './auditHelper';
-import { OdysseyServiceError, type OdysseyStore } from './storeAdapter';
+import {
+  hasTimestampField,
+  OdysseyServiceError,
+  type OdysseyStore,
+} from './storeAdapter';
 import type {
   AtualizarConfiguracaoPayload,
   AuthLogoutPayload,
@@ -62,6 +66,15 @@ interface AuthUidIndexDoc {
   email: string;
   createdAt?: string;
   updatedAt?: string;
+}
+
+interface MasterBootstrapLockDoc {
+  id: string;
+  master_uid: string;
+  master_user_id: string;
+  master_email: string;
+  initialized_at: string;
+  createdAt?: string;
 }
 
 interface ConfigFirestoreDoc {
@@ -160,6 +173,175 @@ const DEFAULT_CATEGORIAS_FINANCEIRAS: Array<{
   { id: 'cat_desp_repasse', nome: 'REPASSE_FORNECEDOR', tipo: 'DESPESA', classificacao: 'VARIAVEL' },
 ];
 
+const CANONICAL_USUARIO_KEYS = new Set([
+  'id',
+  'username',
+  'nome_completo',
+  'email',
+  'firebase_uid',
+  'perfil',
+  'permissoes',
+  'permissoes_extras',
+  'permissoes_customizadas_json',
+  'ativo',
+  'session_ttl_horas',
+  'sessoes_invalidas_antes_em',
+  'ultimo_login_em',
+  'createdAt',
+  'updatedAt',
+]);
+
+function isUsuarioActive(doc: UsuarioFirestoreDoc): boolean {
+  if (typeof doc.ativo === 'boolean') return doc.ativo;
+  const legacyStatus = (doc as unknown as Record<string, unknown>).status;
+  return legacyStatus === 'ATIVO';
+}
+
+function buildUsuarioLoginAndRepairPatch(
+  store: OdysseyStore,
+  existingDoc: UsuarioFirestoreDoc,
+  docId: string,
+  uid: string,
+  authEmail: string,
+  nowIso: string,
+  ts: unknown
+): { patch: Record<string, unknown>; hasSchemaRepairs: boolean; repairedDoc: UsuarioFirestoreDoc } {
+  const raw = existingDoc as unknown as Record<string, unknown>;
+  const patch: Record<string, unknown> = {
+    firebase_uid: uid,
+    ultimo_login_em: nowIso,
+    updatedAt: ts,
+  };
+  let hasSchemaRepairs = false;
+
+  for (const key of Object.keys(raw)) {
+    if (!CANONICAL_USUARIO_KEYS.has(key)) {
+      patch[key] = store.deleteFieldValue();
+      hasSchemaRepairs = true;
+    }
+  }
+
+  const normEmail = normalizeEmail(
+    typeof raw.email === 'string' && raw.email.trim() ? raw.email : authEmail
+  );
+  const effectiveUsername =
+    typeof raw.username === 'string' &&
+    raw.username.trim().length > 0 &&
+    raw.username.length <= 80
+      ? raw.username
+      : deriveUsernameFromEmail(normEmail);
+  const effectiveName =
+    typeof raw.nome_completo === 'string' &&
+    raw.nome_completo.trim().length > 0 &&
+    raw.nome_completo.length <= 160
+      ? raw.nome_completo
+      : normEmail === MASTER_OWNER_EMAIL
+      ? 'Odyssey Tur (Proprietário Master)'
+      : effectiveUsername;
+  const effectiveCustomJson =
+    typeof raw.permissoes_customizadas_json === 'string' &&
+    raw.permissoes_customizadas_json.length <= 2000
+      ? raw.permissoes_customizadas_json
+      : '{}';
+  const effectivePerms =
+    Array.isArray(raw.permissoes) &&
+    raw.permissoes.length <= 60 &&
+    (raw.permissoes.length === 0 ||
+      raw.permissoes.every((p) => typeof p === 'string' && p.length <= 100))
+      ? (raw.permissoes as string[])
+      : resolveEffectivePermissions(existingDoc.perfil, effectiveCustomJson);
+
+  if (raw.id !== docId) {
+    patch.id = docId;
+    hasSchemaRepairs = true;
+  }
+  if (raw.username !== effectiveUsername) {
+    patch.username = effectiveUsername;
+    hasSchemaRepairs = true;
+  }
+  if (raw.nome_completo !== effectiveName) {
+    patch.nome_completo = effectiveName;
+    hasSchemaRepairs = true;
+  }
+  if (raw.email !== normEmail) {
+    patch.email = normEmail;
+    hasSchemaRepairs = true;
+  }
+  if (raw.permissoes !== effectivePerms) {
+    patch.permissoes = effectivePerms;
+    hasSchemaRepairs = true;
+  }
+  if (
+    raw.permissoes_extras !== undefined &&
+    (!Array.isArray(raw.permissoes_extras) ||
+      raw.permissoes_extras.length > 40 ||
+      raw.permissoes_extras.some((p) => typeof p !== 'string' || p.length > 100))
+  ) {
+    patch.permissoes_extras = [];
+    hasSchemaRepairs = true;
+  }
+  if (
+    raw.permissoes_customizadas_json !== undefined &&
+    raw.permissoes_customizadas_json !== effectiveCustomJson
+  ) {
+    patch.permissoes_customizadas_json = effectiveCustomJson;
+    hasSchemaRepairs = true;
+  }
+  if (typeof raw.ativo !== 'boolean') {
+    patch.ativo = isUsuarioActive(existingDoc);
+    hasSchemaRepairs = true;
+  }
+  if (
+    raw.session_ttl_horas !== undefined &&
+    (typeof raw.session_ttl_horas !== 'number' ||
+      !Number.isInteger(raw.session_ttl_horas) ||
+      raw.session_ttl_horas < 0)
+  ) {
+    patch.session_ttl_horas = 12;
+    hasSchemaRepairs = true;
+  }
+  if (
+    raw.sessoes_invalidas_antes_em !== undefined &&
+    (typeof raw.sessoes_invalidas_antes_em !== 'string' ||
+      raw.sessoes_invalidas_antes_em.length > 64)
+  ) {
+    patch.sessoes_invalidas_antes_em = '';
+    hasSchemaRepairs = true;
+  }
+  if (!hasTimestampField(existingDoc, 'createdAt')) {
+    patch.createdAt = ts;
+    hasSchemaRepairs = true;
+  }
+
+  const repairedDoc: UsuarioFirestoreDoc = {
+    id: docId,
+    username: effectiveUsername,
+    nome_completo: effectiveName,
+    email: normEmail,
+    firebase_uid: uid,
+    perfil: existingDoc.perfil,
+    permissoes: effectivePerms,
+    permissoes_extras: Array.isArray(patch.permissoes_extras)
+      ? (patch.permissoes_extras as string[])
+      : existingDoc.permissoes_extras,
+    permissoes_customizadas_json: effectiveCustomJson,
+    ativo: typeof raw.ativo === 'boolean' ? raw.ativo : isUsuarioActive(existingDoc),
+    session_ttl_horas:
+      typeof patch.session_ttl_horas === 'number'
+        ? patch.session_ttl_horas
+        : existingDoc.session_ttl_horas,
+    sessoes_invalidas_antes_em:
+      typeof patch.sessoes_invalidas_antes_em === 'string'
+        ? patch.sessoes_invalidas_antes_em
+        : existingDoc.sessoes_invalidas_antes_em,
+    ultimo_login_em: nowIso,
+    createdAt: existingDoc.createdAt || nowIso,
+    updatedAt: nowIso,
+  };
+
+  return { patch, hasSchemaRepairs, repairedDoc };
+}
+
 function docToAuthUsuario(doc: UsuarioFirestoreDoc): AuthUsuario {
   const permissoes = resolveEffectivePermissions(
     doc.perfil,
@@ -186,7 +368,7 @@ function docToUsuarioSistema(doc: UsuarioFirestoreDoc): UsuarioSistema {
     ultimo_login_em: doc.ultimo_login_em || '',
     firebase_vinculado: Boolean(doc.firebase_uid),
     sessoes_invalidas_antes_em: doc.sessoes_invalidas_antes_em || '',
-    status: doc.ativo ? 'ATIVO' : 'INATIVO',
+    status: isUsuarioActive(doc) ? 'ATIVO' : 'INATIVO',
     criado_em: doc.createdAt || '',
     atualizado_em: doc.updatedAt || '',
     criado_por: '',
@@ -300,6 +482,192 @@ export async function ensureBaselineCatalogsSeeded(
   });
 }
 
+/**
+ * Bootstrap atômico do Proprietário Master (`odysseyturpp@gmail.com`) protegido por
+ * documento sentinela imutável `sistema_bootstrap/master_lock` dentro de `runTransaction`.
+ */
+async function bootstrapMasterOwnerTransaction(
+  store: OdysseyStore,
+  uid: string,
+  email: string
+): Promise<{ masterDoc: UsuarioFirestoreDoc; updatedInTx: boolean }> {
+  if (email !== MASTER_OWNER_EMAIL) {
+    throw new OdysseyServiceError(
+      'AUTH_NAO_AUTORIZADO',
+      `Somente o e-mail oficial ${MASTER_OWNER_EMAIL} pode inicializar o Proprietário Master.`
+    );
+  }
+
+  const nowIso = store.nowIso();
+  const ts = store.serverTimestampValue();
+
+  const result = await store.runTransaction(async (tx) => {
+    const [txLock, txUidIdx, txCanonicalMaster, txLegacyMaster] = await Promise.all([
+      tx.getDoc<MasterBootstrapLockDoc>('sistema_bootstrap', 'master_lock'),
+      tx.getDoc<AuthUidIndexDoc>('auth_uid_index', uid),
+      tx.getDoc<UsuarioFirestoreDoc>('usuarios', 'usr_master_odyssey'),
+      tx.getDoc<UsuarioFirestoreDoc>('usuarios', 'usr_master_viny'),
+    ]);
+
+    const existingMaster = txCanonicalMaster || txLegacyMaster;
+
+    if (txLock) {
+      if (txLock.master_uid !== uid) {
+        throw new OdysseyServiceError(
+          'MASTER_JA_INICIALIZADO',
+          'O perfil Proprietário Master já foi inicializado por outra conta autenticada.'
+        );
+      }
+      if (!existingMaster || normalizeEmail(existingMaster.email) !== MASTER_OWNER_EMAIL) {
+        throw new OdysseyServiceError(
+          'MASTER_PROTEGIDO',
+          'Registro do Proprietário Master inconsistente com o bloqueio de inicialização.'
+        );
+      }
+      if (!isUsuarioActive(existingMaster)) {
+        throw new OdysseyServiceError(
+          'USUARIO_INATIVO',
+          'O usuário Proprietário Master está desativado.'
+        );
+      }
+      if (
+        !txUidIdx ||
+        txUidIdx.id_usuario !== existingMaster.id ||
+        normalizeEmail(txUidIdx.email) !== MASTER_OWNER_EMAIL
+      ) {
+        if (txUidIdx && hasTimestampField(txUidIdx, 'createdAt')) {
+          await tx.updateDoc('auth_uid_index', uid, {
+            id_usuario: existingMaster.id,
+            email: MASTER_OWNER_EMAIL,
+            updatedAt: ts,
+          });
+        } else {
+          await tx.setDoc('auth_uid_index', uid, {
+            uid,
+            id_usuario: existingMaster.id,
+            email: MASTER_OWNER_EMAIL,
+            createdAt: ts,
+            updatedAt: ts,
+          });
+        }
+      }
+      return { masterDoc: existingMaster, updatedInTx: false };
+    }
+
+    if (existingMaster) {
+      if (normalizeEmail(existingMaster.email) !== MASTER_OWNER_EMAIL) {
+        throw new OdysseyServiceError(
+          'MASTER_JA_INICIALIZADO',
+          'Já existe um Proprietário Master vinculado a outro endereço de e-mail.'
+        );
+      }
+      if (existingMaster.firebase_uid && existingMaster.firebase_uid !== uid) {
+        throw new OdysseyServiceError(
+          'MASTER_JA_INICIALIZADO',
+          'O perfil Proprietário Master já está vinculado a outro UID do Firebase Authentication.'
+        );
+      }
+      if (!isUsuarioActive(existingMaster)) {
+        throw new OdysseyServiceError(
+          'USUARIO_INATIVO',
+          'O usuário Proprietário Master está desativado.'
+        );
+      }
+
+      if (
+        !txUidIdx ||
+        txUidIdx.id_usuario !== existingMaster.id ||
+        normalizeEmail(txUidIdx.email) !== MASTER_OWNER_EMAIL
+      ) {
+        if (txUidIdx && hasTimestampField(txUidIdx, 'createdAt')) {
+          await tx.updateDoc('auth_uid_index', uid, {
+            id_usuario: existingMaster.id,
+            email: MASTER_OWNER_EMAIL,
+            updatedAt: ts,
+          });
+        } else {
+          await tx.setDoc('auth_uid_index', uid, {
+            uid,
+            id_usuario: existingMaster.id,
+            email: MASTER_OWNER_EMAIL,
+            createdAt: ts,
+            updatedAt: ts,
+          });
+        }
+      }
+
+      const { patch, repairedDoc } = buildUsuarioLoginAndRepairPatch(
+        store,
+        existingMaster,
+        existingMaster.id,
+        uid,
+        MASTER_OWNER_EMAIL,
+        nowIso,
+        ts
+      );
+      await tx.updateDoc('usuarios', existingMaster.id, patch);
+
+      await tx.setDoc('sistema_bootstrap', 'master_lock', {
+        id: 'master_lock',
+        master_uid: uid,
+        master_user_id: existingMaster.id,
+        master_email: MASTER_OWNER_EMAIL,
+        initialized_at: nowIso,
+        createdAt: ts,
+      });
+
+      return {
+        masterDoc: repairedDoc,
+        updatedInTx: true,
+      };
+    }
+
+    const masterId = 'usr_master_odyssey';
+    const createdMaster: UsuarioFirestoreDoc = {
+      id: masterId,
+      username: 'odysseyturpp',
+      nome_completo: 'Odyssey Tur (Proprietário Master)',
+      email: MASTER_OWNER_EMAIL,
+      firebase_uid: uid,
+      perfil: 'PROPRIETARIO_MASTER',
+      permissoes: ['*'],
+      permissoes_extras: [],
+      permissoes_customizadas_json: '{}',
+      ativo: true,
+      session_ttl_horas: 12,
+      ultimo_login_em: nowIso,
+    };
+
+    await tx.setDoc('usuarios', masterId, {
+      ...createdMaster,
+      createdAt: ts,
+      updatedAt: ts,
+    });
+
+    await tx.setDoc('auth_uid_index', uid, {
+      uid,
+      id_usuario: masterId,
+      email: MASTER_OWNER_EMAIL,
+      createdAt: ts,
+      updatedAt: ts,
+    });
+
+    await tx.setDoc('sistema_bootstrap', 'master_lock', {
+      id: 'master_lock',
+      master_uid: uid,
+      master_user_id: masterId,
+      master_email: MASTER_OWNER_EMAIL,
+      initialized_at: nowIso,
+      createdAt: ts,
+    });
+
+    return { masterDoc: createdMaster, updatedInTx: true };
+  });
+
+  await ensureBaselineCatalogsSeeded(store, MASTER_OWNER_EMAIL);
+  return result;
+}
+
 export async function resolveAuthUsuarioFromStore(
   store: OdysseyStore,
   uid: string,
@@ -324,39 +692,36 @@ export async function resolveAuthUsuarioFromStore(
     userDoc = byEmail[0] ?? null;
   }
 
-  if (!userDoc && options?.allowMasterBootstrap && email === MASTER_OWNER_EMAIL) {
-    const masterId = 'usr_master_viny';
-    const ts = store.serverTimestampValue();
-    userDoc = {
-      id: masterId,
-      username: 'odysseyturpp',
-      nome_completo: 'Vinicius Alonso (Master)',
-      email: MASTER_OWNER_EMAIL,
-      firebase_uid: uid,
-      perfil: 'PROPRIETARIO_MASTER',
-      permissoes: ['*'],
-      permissoes_extras: [],
-      permissoes_customizadas_json: '{}',
-      ativo: true,
-      session_ttl_horas: 12,
-      ultimo_login_em: store.nowIso(),
-    };
-    await store.setDoc('usuarios', masterId, {
-      ...userDoc,
-      createdAt: ts,
-      updatedAt: ts,
-    });
-    await store.setDoc('auth_uid_index', uid, {
-      uid,
-      id_usuario: masterId,
-      email: MASTER_OWNER_EMAIL,
-      createdAt: ts,
-      updatedAt: ts,
-    });
-    await ensureBaselineCatalogsSeeded(store, MASTER_OWNER_EMAIL);
+  if (userDoc) {
+    if (normalizeEmail(userDoc.email) !== email) {
+      return null;
+    }
+    if (userDoc.perfil === 'PROPRIETARIO_MASTER') {
+      if (email !== MASTER_OWNER_EMAIL) {
+        return null;
+      }
+      const lockDoc = await store.getDoc<MasterBootstrapLockDoc>(
+        'sistema_bootstrap',
+        'master_lock'
+      );
+      if (lockDoc) {
+        if (lockDoc.master_uid !== uid) {
+          throw new OdysseyServiceError(
+            'MASTER_JA_INICIALIZADO',
+            'O perfil Proprietário Master já foi inicializado por outra conta autenticada.'
+          );
+        }
+      } else if (options?.allowMasterBootstrap) {
+        const res = await bootstrapMasterOwnerTransaction(store, uid, email);
+        userDoc = res.masterDoc;
+      }
+    }
+  } else if (options?.allowMasterBootstrap && email === MASTER_OWNER_EMAIL) {
+    const res = await bootstrapMasterOwnerTransaction(store, uid, email);
+    userDoc = res.masterDoc;
   }
 
-  if (!userDoc || !userDoc.ativo) {
+  if (!userDoc || !isUsuarioActive(userDoc)) {
     return null;
   }
   return docToAuthUsuario(userDoc);
@@ -406,7 +771,7 @@ export async function getMe(
   }
 
   const email = normalizeEmail(auth.email);
-  const idx = await store.getDoc<AuthUidIndexDoc>('auth_uid_index', auth.uid);
+  let idx = await store.getDoc<AuthUidIndexDoc>('auth_uid_index', auth.uid);
   let userDoc: UsuarioFirestoreDoc | null = null;
   if (idx?.id_usuario) {
     userDoc = await store.getDoc<UsuarioFirestoreDoc>('usuarios', idx.id_usuario);
@@ -419,17 +784,37 @@ export async function getMe(
     userDoc = matches[0] ?? null;
   }
 
-  // Bootstrap automático do Proprietário Master caso ainda não exista na base Firestore
-  if (!userDoc && email === MASTER_OWNER_EMAIL) {
-    const resolved = await resolveAuthUsuarioFromStore(
-      store,
-      auth.uid,
-      email,
-      true,
-      { allowMasterBootstrap: true }
+  // Bootstrap atômico do Proprietário Master exclusivamente para odysseyturpp@gmail.com
+  let bootstrappedUpdatedInTx = false;
+  if (
+    email === MASTER_OWNER_EMAIL &&
+    (!userDoc || (userDoc.perfil === 'PROPRIETARIO_MASTER' && (!idx || idx.id_usuario !== userDoc.id)))
+  ) {
+    const res = await bootstrapMasterOwnerTransaction(store, auth.uid, email);
+    userDoc = res.masterDoc;
+    bootstrappedUpdatedInTx = res.updatedInTx;
+    idx = await store.getDoc<AuthUidIndexDoc>('auth_uid_index', auth.uid);
+  } else if (userDoc?.perfil === 'PROPRIETARIO_MASTER') {
+    if (email !== MASTER_OWNER_EMAIL) {
+      throw new OdysseyServiceError(
+        'MASTER_PROTEGIDO',
+        `Apenas a conta oficial ${MASTER_OWNER_EMAIL} pode utilizar o perfil PROPRIETARIO_MASTER.`
+      );
+    }
+    const lockDoc = await store.getDoc<MasterBootstrapLockDoc>(
+      'sistema_bootstrap',
+      'master_lock'
     );
-    if (resolved) {
-      userDoc = await store.getDoc<UsuarioFirestoreDoc>('usuarios', resolved.id);
+    if (!lockDoc) {
+      const res = await bootstrapMasterOwnerTransaction(store, auth.uid, email);
+      userDoc = res.masterDoc;
+      bootstrappedUpdatedInTx = res.updatedInTx;
+      idx = await store.getDoc<AuthUidIndexDoc>('auth_uid_index', auth.uid);
+    } else if (lockDoc.master_uid !== auth.uid) {
+      throw new OdysseyServiceError(
+        'MASTER_JA_INICIALIZADO',
+        'O perfil Proprietário Master já foi inicializado por outro UID autenticado.'
+      );
     }
   }
 
@@ -440,38 +825,56 @@ export async function getMe(
     );
   }
 
-  if (!userDoc.ativo) {
+  if (normalizeEmail(userDoc.email) !== email) {
+    throw new OdysseyServiceError(
+      'AUTH_NAO_AUTORIZADO',
+      'O vínculo de e-mail do usuário não confere com a autenticação atual.'
+    );
+  }
+
+  if (!isUsuarioActive(userDoc)) {
     throw new OdysseyServiceError(
       'USUARIO_INATIVO',
       'Seu usuário está desativado no sistema Odyssey Tur. Contate o administrador.'
     );
   }
 
-  // Garante vínculo UID ↔ Usuário e atualiza registro de login
+  // Garante vínculo UID ↔ Usuário para colaboradores cadastrados pelo administrador
   const ts = store.serverTimestampValue();
   const nowIso = store.nowIso();
-  if (!idx || idx.id_usuario !== userDoc.id) {
-    await store.setDoc('auth_uid_index', auth.uid, {
-      uid: auth.uid,
-      id_usuario: userDoc.id,
-      email,
-      createdAt: ts,
-      updatedAt: ts,
-    });
+  if (!idx || idx.id_usuario !== userDoc.id || normalizeEmail(idx.email) !== email) {
+    if (idx && hasTimestampField(idx, 'createdAt')) {
+      await store.updateDoc('auth_uid_index', auth.uid, {
+        id_usuario: userDoc.id,
+        email,
+        updatedAt: ts,
+      });
+    } else {
+      await store.setDoc('auth_uid_index', auth.uid, {
+        uid: auth.uid,
+        id_usuario: userDoc.id,
+        email,
+        createdAt: ts,
+        updatedAt: ts,
+      });
+    }
   }
 
   const shouldRecordLogin = Boolean(payload?.registrar_login);
-  if (shouldRecordLogin || userDoc.firebase_uid !== auth.uid) {
-    await store.updateDoc('usuarios', userDoc.id, {
-      firebase_uid: auth.uid,
-      ultimo_login_em: nowIso,
-      updatedAt: ts,
-    });
-    userDoc = {
-      ...userDoc,
-      firebase_uid: auth.uid,
-      ultimo_login_em: nowIso,
-    };
+  if (!bootstrappedUpdatedInTx) {
+    const { patch, hasSchemaRepairs, repairedDoc } = buildUsuarioLoginAndRepairPatch(
+      store,
+      userDoc,
+      userDoc.id,
+      auth.uid,
+      email,
+      nowIso,
+      ts
+    );
+    if (shouldRecordLogin || userDoc.firebase_uid !== auth.uid || hasSchemaRepairs) {
+      await store.updateDoc('usuarios', userDoc.id, patch);
+      userDoc = repairedDoc;
+    }
   }
 
   if (
@@ -671,7 +1074,8 @@ export async function salvarUsuario(
   };
 
   if (target) {
-    await store.updateDoc('usuarios', id, {
+    const updatePatch: Record<string, unknown> = {
+      id: nextDoc.id,
       username: nextDoc.username,
       nome_completo: nextDoc.nome_completo,
       email: nextDoc.email,
@@ -681,7 +1085,16 @@ export async function salvarUsuario(
       permissoes_customizadas_json: nextDoc.permissoes_customizadas_json,
       ativo: nextDoc.ativo,
       updatedAt: ts,
-    });
+    };
+    for (const key of Object.keys(target as unknown as Record<string, unknown>)) {
+      if (!CANONICAL_USUARIO_KEYS.has(key)) {
+        updatePatch[key] = store.deleteFieldValue();
+      }
+    }
+    if (!hasTimestampField(target, 'createdAt')) {
+      updatePatch.createdAt = ts;
+    }
+    await store.updateDoc('usuarios', id, updatePatch);
   } else {
     await store.setDoc('usuarios', id, {
       ...nextDoc,

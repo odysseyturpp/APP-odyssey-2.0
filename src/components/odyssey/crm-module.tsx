@@ -31,6 +31,7 @@ import type {
   SalvarLeadCrmPayload,
 } from '../../types/odyssey';
 import { Button } from '../ui/button';
+import { CurrencyInput } from '../ui/currency-input';
 import {
   Dialog,
   DialogContent,
@@ -778,13 +779,11 @@ export function CrmModule({
 
               <label className="text-xs text-slate-300 space-y-1">
                 <span>Valor estimado (R$)</span>
-                <input
-                  type="number"
-                  step="0.01"
-                  min={0}
+                <CurrencyInput
+                  allowEmpty
                   className="w-full rounded-lg border border-white/10 bg-slate-900/90 px-3 py-2 text-xs text-slate-100"
-                  value={leadForm.valor_estimado ?? 0}
-                  onChange={(e) => setLeadForm((f) => ({ ...f, valor_estimado: Number(e.target.value) }))}
+                  value={leadForm.valor_estimado || ''}
+                  onValueChange={(reais) => setLeadForm((f) => ({ ...f, valor_estimado: reais }))}
                 />
               </label>
 

@@ -157,8 +157,9 @@ export async function salvarFornecedor(
   };
 
   if (existing) {
+    const { id: _ignoreId, ...patch } = docData;
     await store.updateDoc('fornecedores', id, {
-      ...docData,
+      ...patch,
       updatedAt: ts,
     });
   } else {
@@ -293,7 +294,8 @@ export async function salvarVeiculo(
   };
 
   if (existing) {
-    await store.updateDoc('veiculos', id, { ...docData, updatedAt: ts });
+    const { id: _ignoreId, ...patch } = docData;
+    await store.updateDoc('veiculos', id, { ...patch, updatedAt: ts });
   } else {
     await store.setDoc('veiculos', id, {
       ...docData,
@@ -365,7 +367,8 @@ export async function salvarPontoEmbarque(
   };
 
   if (existing) {
-    await store.updateDoc('pontos_embarque', id, { ...docData, updatedAt: ts });
+    const { id: _ignoreId, ...patch } = docData;
+    await store.updateDoc('pontos_embarque', id, { ...patch, updatedAt: ts });
   } else {
     await store.setDoc('pontos_embarque', id, {
       ...docData,

@@ -27,8 +27,10 @@ import type {
   CrmLeadRegistro,
   CrmTarefaRegistro,
   DashboardResumoResponse,
+  ExcluirProdutoResult,
   LancamentoFinanceiroRegistro,
   MoverEtapaLeadCrmPayload,
+  PasseioInclusoRef,
   ProdutoFornecedorTarifaRegistro,
   ProdutoPacoteRegistro,
   RegistrarInteracaoCrmPayload,
@@ -60,9 +62,26 @@ interface ProdutoDoc {
   preco_referencia_venda_centavos: number;
   custo_referencia_fornecedor_centavos?: number;
   id_fornecedor_principal?: string;
+  passeios_inclusos?: PasseioInclusoRef[];
   status: 'ATIVO' | 'INATIVO';
   createdAt?: string;
   updatedAt?: string;
+}
+
+function sanitizePasseiosInclusos(
+  list?: PasseioInclusoRef[]
+): PasseioInclusoRef[] {
+  if (!Array.isArray(list)) return [];
+  const seen = new Set<string>();
+  const out: PasseioInclusoRef[] = [];
+  for (const item of list.slice(0, 50)) {
+    const id = cleanText(item?.id, 128);
+    const titulo = cleanText(item?.titulo, 180);
+    if (!id || !titulo || seen.has(id)) continue;
+    seen.add(id);
+    out.push({ id, titulo });
+  }
+  return out;
 }
 
 interface PacoteTarifaDoc {
@@ -260,6 +279,9 @@ function toProdutoDto(
     fornecedor_principal_nome: p.id_fornecedor_principal
       ? fornMap.get(p.id_fornecedor_principal) || ''
       : '',
+    passeios_inclusos: Array.isArray(p.passeios_inclusos)
+      ? p.passeios_inclusos
+      : [],
     tarifas_fornecedores: tarifas.map((t) => toTarifaDto(t, fornMap, canFinance)),
     status: p.status,
   };
@@ -361,9 +383,7 @@ export async function salvarProduto(
       : existing?.custo_referencia_fornecedor_centavos ?? 0;
 
   const nowTs = store.serverTimestampValue();
-  const docData: Record<string, unknown> = {
-    id,
-    codigo_produto: codigo,
+  const mutableFields: Record<string, unknown> = {
     titulo: titulo.slice(0, 200),
     categoria: cleanText(payload.categoria, 60) || existing?.categoria || 'PACOTE',
     destino: destino.slice(0, 160),
@@ -397,12 +417,33 @@ export async function salvarProduto(
       payload.id_fornecedor_principal ?? existing?.id_fornecedor_principal,
       128
     ),
+    ...(payload.passeios_inclusos !== undefined || existing?.passeios_inclusos
+      ? {
+          passeios_inclusos: sanitizePasseiosInclusos(
+            payload.passeios_inclusos ?? existing?.passeios_inclusos
+          ),
+        }
+      : {}),
     status: payload.status === 'INATIVO' ? 'INATIVO' : existing?.status || 'ATIVO',
-    createdAt: existing?.createdAt || nowTs,
     updatedAt: nowTs,
   };
+  const docData: Record<string, unknown> = {
+    id,
+    codigo_produto: codigo,
+    ...mutableFields,
+    createdAt: existing?.createdAt || nowTs,
+  };
 
-  await store.setDoc('produtos', id, docData);
+  if (existing) {
+    await store.updateDoc('produtos', id, mutableFields);
+  } else {
+    await store.setDoc('produtos', id, {
+      id,
+      codigo_produto: codigo,
+      ...mutableFields,
+      createdAt: nowTs,
+    });
+  }
   await appendAuditRecord(store, null, actor, {
     acao: existing ? 'ATUALIZAR_PRODUTO' : 'CRIAR_PRODUTO',
     aba_entidade: 'PRODUTOS',
@@ -417,6 +458,69 @@ export async function salvarProduto(
     [],
     canFinance
   );
+}
+
+export async function excluirProdutoSeguro(
+  store: OdysseyStore,
+  id_produto: string
+): Promise<ExcluirProdutoResult> {
+  const { actor } = await requireAuthenticatedActor(store, 'produtos:escrever');
+  const existing = await store.getDoc<ProdutoDoc>('produtos', id_produto);
+  if (!existing) {
+    throw new OdysseyServiceError('NAO_ENCONTRADO', 'Pacote/produto não encontrado.');
+  }
+
+  const [vendasVinc, pacotesVinc, opcoesVinc, leadsVinc] = await Promise.all([
+    store.listDocs<{ id: string }>('vendas', {
+      filters: [{ field: 'id_produto', op: '==', value: id_produto }],
+      limitCount: 100,
+    }),
+    store.listDocs<{ id: string }>('pacotes', {
+      filters: [{ field: 'id_produto', op: '==', value: id_produto }],
+      limitCount: 100,
+    }),
+    store.listDocs<{ id: string }>('cotacao_opcoes', {
+      filters: [{ field: 'id_produto', op: '==', value: id_produto }],
+      limitCount: 100,
+    }),
+    store.listDocs<{ id: string }>('crm_leads', {
+      filters: [{ field: 'id_produto', op: '==', value: id_produto }],
+      limitCount: 100,
+    }),
+  ]);
+
+  const totalDependencias =
+    vendasVinc.length + pacotesVinc.length + opcoesVinc.length + leadsVinc.length;
+
+  if (totalDependencias > 0) {
+    return {
+      ok: true,
+      excluido: false,
+      id: id_produto,
+      motivo_bloqueio: `Este pacote possui vínculos operacionais/comerciais ativos (${vendasVinc.length} venda(s), ${pacotesVinc.length} tarifa(s), ${opcoesVinc.length} cotação(ões) e ${leadsVinc.length} oportunidade(s) de CRM) e não pode ser excluído fisicamente. Recomenda-se inativá-lo.`,
+      dependencias: {
+        vendas: vendasVinc.length,
+        tarifas: pacotesVinc.length,
+        cotacoes: opcoesVinc.length,
+        leads: leadsVinc.length,
+      },
+    };
+  }
+
+  await store.deleteDoc('produtos', id_produto);
+  await appendAuditRecord(store, null, actor, {
+    acao: 'EXCLUIR_PRODUTO',
+    aba_entidade: 'PRODUTOS',
+    id_entidade: id_produto,
+    motivo: `${existing.codigo_produto} - ${existing.titulo}`,
+    dados_antes: existing,
+  });
+
+  return {
+    ok: true,
+    excluido: true,
+    id: id_produto,
+  };
 }
 
 export async function salvarFornecedorTarifaProduto(
@@ -665,9 +769,7 @@ export async function salvarLeadCrm(
     existing?.codigo_oportunidade ||
     (await nextSequentialCode(store, null, 'crm_leads', 'CRM', 4));
 
-  const docData: Record<string, unknown> = {
-    id,
-    codigo_oportunidade: codigo,
+  const mutableFields: Record<string, unknown> = {
     id_cliente: idCliente,
     titulo_oportunidade: titulo.slice(0, 200),
     tipo_interesse:
@@ -699,16 +801,24 @@ export async function salvarLeadCrm(
     ),
     motivo_perda: cleanText(payload.motivo_perda ?? existing?.motivo_perda, 300),
     observacoes: cleanText(payload.observacoes ?? existing?.observacoes, 1000),
-    createdAt: existing?.createdAt || nowTs,
     updatedAt: nowTs,
   };
 
-  await store.setDoc('crm_leads', id, docData);
+  if (existing) {
+    await store.updateDoc('crm_leads', id, mutableFields);
+  } else {
+    await store.setDoc('crm_leads', id, {
+      id,
+      codigo_oportunidade: codigo,
+      ...mutableFields,
+      createdAt: nowTs,
+    });
+  }
   await appendAuditRecord(store, null, actor, {
     acao: existing ? 'ATUALIZAR_LEAD_CRM' : 'CRIAR_LEAD_CRM',
     aba_entidade: 'CRM_LEADS',
     id_entidade: id,
-    dados_depois: { etapa_funil: docData.etapa_funil, titulo_oportunidade: titulo },
+    dados_depois: { etapa_funil: mutableFields.etapa_funil, titulo_oportunidade: titulo },
   });
 
   const all = await listarLeadsCrm(store);
@@ -837,10 +947,7 @@ export async function salvarTarefaCrm(
     ? cleanText(payload.titulo ?? existing.titulo, 200)
     : assertNonEmpty(payload.titulo, 'titulo');
 
-  const docData: Record<string, unknown> = {
-    id,
-    id_lead: cleanText(payload.id_lead ?? existing?.id_lead, 128),
-    id_cliente: cleanText(payload.id_cliente ?? existing?.id_cliente, 128),
+  const mutableFields: Record<string, unknown> = {
     titulo: titulo.slice(0, 200),
     descricao: cleanText(payload.descricao ?? existing?.descricao, 1000),
     data_vencimento: cleanText(
@@ -850,11 +957,20 @@ export async function salvarTarefaCrm(
     prioridade: cleanText(payload.prioridade ?? existing?.prioridade, 24) || 'MEDIA',
     concluida,
     concluida_em: concluidaEm,
-    createdAt: existing?.createdAt || nowTs,
     updatedAt: nowTs,
   };
 
-  await store.setDoc('crm_tarefas', id, docData);
+  if (existing) {
+    await store.updateDoc('crm_tarefas', id, mutableFields);
+  } else {
+    await store.setDoc('crm_tarefas', id, {
+      id,
+      id_lead: cleanText(payload.id_lead, 128),
+      id_cliente: cleanText(payload.id_cliente, 128),
+      ...mutableFields,
+      createdAt: nowTs,
+    });
+  }
   const all = await listarTarefasCrm(store);
   return all.find((t) => t.id === id)!;
 }
@@ -992,10 +1108,7 @@ export async function salvarCotacao(
     existing?.codigo_cotacao ||
     (await nextSequentialCode(store, null, 'cotacoes', 'COT', 4));
   const nowTs = store.serverTimestampValue();
-
-  await store.setDoc('cotacoes', id, {
-    id,
-    codigo_cotacao: codigo,
+  const mutableFields: Record<string, unknown> = {
     id_cliente: payload.id_cliente,
     id_lead: cleanText(payload.id_lead ?? existing?.id_lead, 128),
     titulo: titulo.slice(0, 200),
@@ -1015,9 +1128,19 @@ export async function salvarCotacao(
     id_opcao_escolhida: existing?.id_opcao_escolhida || '',
     id_venda_convertida: existing?.id_venda_convertida || '',
     chave_idempotencia_conversao: existing?.chave_idempotencia_conversao || '',
-    createdAt: existing?.createdAt || nowTs,
     updatedAt: nowTs,
-  });
+  };
+
+  if (existing) {
+    await store.updateDoc('cotacoes', id, mutableFields);
+  } else {
+    await store.setDoc('cotacoes', id, {
+      id,
+      codigo_cotacao: codigo,
+      ...mutableFields,
+      createdAt: nowTs,
+    });
+  }
 
   if (Array.isArray(payload.opcoes)) {
     const oldOps = await store.listDocs<CotacaoOpcaoDoc>('cotacao_opcoes', {

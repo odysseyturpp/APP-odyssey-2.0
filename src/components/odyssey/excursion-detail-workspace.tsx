@@ -10,13 +10,17 @@ import {
   CheckCircle2,
   ClipboardCheck,
   Clock3,
+  Copy,
   Download,
+  ExternalLink,
   FileText,
   Loader2,
   MapPin,
+  MessageSquare,
   Pencil,
   Plus,
   Printer,
+  RotateCcw,
   ShieldAlert,
   Ticket,
   Trash2,
@@ -32,18 +36,31 @@ import {
   getExcursionVisualStatus,
   MODALIDADE_LABELS,
 } from '../../lib/odyssey/excursions';
+import { fromCentavos, parsePtBrNumber, toCentavos } from '../../lib/odyssey/money';
+import {
+  calcularViabilidadeExcursao,
+  type ModoPrecificacao,
+} from '../../lib/odyssey/pricing';
+import {
+  buildExcursionWhatsAppMessage,
+  buildWhatsAppShareUrl,
+  type WhatsAppAudienceMode,
+} from '../../lib/odyssey/whatsappMessage';
 import { hasPermission, type OdysseyClient } from '../../services/odysseyClient';
 import type {
   AssentoExcursaoRegistro,
   AuthUsuario,
   ClienteRegistro,
+  CustoGrupoCategoria,
   ExcursaoDetalheResponse,
   ExcursaoRegistro,
   FornecedorRegistro,
   ManifestoAnttResponse,
+  PasseioCatalogoRegistro,
   PontoEmbarqueRegistro,
 } from '../../types/odyssey';
 import { Button } from '../ui/button';
+import { CurrencyInput } from '../ui/currency-input';
 import {
   Dialog,
   DialogContent,
@@ -131,12 +148,16 @@ export function ExcursionDetailWorkspace({
   const [rotLocal, setRotLocal] = useState('');
   const [rotOrientacao, setRotOrientacao] = useState('');
 
-  // Servico form
+  // Servico form & catalogo de passeios
   const [srvCategoria, setSrvCategoria] = useState('Transporte');
   const [srvNome, setSrvNome] = useState('');
   const [srvIncluido, setSrvIncluido] = useState(true);
   const [srvValorOpc, setSrvValorOpc] = useState('0');
   const [srvObs, setSrvObs] = useState('');
+  const [catalogPasseios, setCatalogPasseios] = useState<PasseioCatalogoRegistro[]>([]);
+  const [catPasseioId, setCatPasseioId] = useState('');
+  const [catPasseioIncluido, setCatPasseioIncluido] = useState(true);
+  const [catPasseioValor, setCatPasseioValor] = useState('');
 
   // Embarque add
   const [embPontoId, setEmbPontoId] = useState('');
@@ -162,16 +183,36 @@ export function ExcursionDetailWorkspace({
   const [manifestoLoading, setManifestoLoading] = useState(false);
 
   // Cost & Simulation forms
+  const [custoEditId, setCustoEditId] = useState<string | null>(null);
+  const [custoGrupo, setCustoGrupo] = useState<CustoGrupoCategoria>('TRANSPORTE');
+  const [custoCombustivelIncluso, setCustoCombustivelIncluso] = useState(false);
+  const [custoPessoas, setCustoPessoas] = useState('2');
+  const [custoNoites, setCustoNoites] = useState('1');
   const [custoCategoria, setCustoCategoria] = useState('Transporte');
   const [custoDescricao, setCustoDescricao] = useState('');
   const [custoTipo, setCustoTipo] = useState<'FIXO' | 'VARIAVEL_PASSAGEIRO'>('FIXO');
   const [custoFornecedorId, setCustoFornecedorId] = useState('');
   const [custoValor, setCustoValor] = useState('');
   const [custoFator, setCustoFator] = useState('1');
+  const [custoValorRealizado, setCustoValorRealizado] = useState('');
+
+  // Calculadora de Viabilidade e Precificacao
+  const [calcOcupacao, setCalcOcupacao] = useState('30');
+  const [calcMetaMinima, setCalcMetaMinima] = useState('15');
+  const [calcModo, setCalcModo] = useState<ModoPrecificacao>('MARKUP');
+  const [calcTaxa, setCalcTaxa] = useState('20');
+  const [calcFixoReais, setCalcFixoReais] = useState(0);
+  const [calcVarReais, setCalcVarReais] = useState(0);
 
   const [simNome, setSimNome] = useState('');
   const [simOcupacao, setSimOcupacao] = useState('30');
   const [simPreco, setSimPreco] = useState('');
+
+  // Gerador WhatsApp
+  const [wppOpen, setWppOpen] = useState(false);
+  const [wppModo, setWppModo] = useState<WhatsAppAudienceMode>('GRUPO');
+  const [wppText, setWppText] = useState('');
+  const [wppCopied, setWppCopied] = useState(false);
 
   const excId = detailData?.excursao.id || null;
 
@@ -182,21 +223,47 @@ export function ExcursionDetailWorkspace({
       setSelectedSeat(null);
       setManifestoOpen(false);
       setManifestoData(null);
+      setWppOpen(false);
     }
   }, [open]);
 
   useEffect(() => {
     if (detailData?.excursao) {
+      const cap = Number(detailData.excursao.capacidade_legal_passageiros || 40);
+      const basePlan = Number(detailData.excursao.qtd_base_planejada || cap || 20);
+      const minViab = Number(detailData.excursao.qtd_minima_viabilidade || basePlan || 1);
       setSimPreco(String(detailData.excursao.preco_venda_padrao || 0));
-      setSimOcupacao(
-        String(
-          detailData.excursao.qtd_base_planejada ||
-            detailData.excursao.capacidade_legal_passageiros ||
-            20
-        )
-      );
+      setSimOcupacao(String(basePlan));
+      setCalcOcupacao(String(basePlan));
+      setCalcMetaMinima(String(Math.min(cap, Math.max(1, minViab))));
+      setCalcFixoReais(Number(detailData.painel_financeiro?.custo_fixo_previsto || 0));
+      setCalcVarReais(Number(detailData.painel_financeiro?.custo_variavel_unitario || 0));
     }
-  }, [detailData?.excursao]);
+  }, [
+    detailData?.excursao,
+    detailData?.painel_financeiro?.custo_fixo_previsto,
+    detailData?.painel_financeiro?.custo_variavel_unitario,
+  ]);
+
+  useEffect(() => {
+    if (!open) return;
+    if (!hasPermission(user, 'produtos:ler') && !hasPermission(user, 'excursoes:ler')) return;
+    let active = true;
+    void client
+      .listarPasseios()
+      .then((rows) => {
+        if (!active) return;
+        setCatalogPasseios(
+          Array.isArray(rows) ? rows.filter((p) => p.status === 'ATIVO') : []
+        );
+      })
+      .catch(() => {
+        // Silencioso: catalogo de passeios e auxiliar nesta tela
+      });
+    return () => {
+      active = false;
+    };
+  }, [open, user, client]);
 
   const loadWaitlist = async (id: string) => {
     if (!canReadReservas) return;
@@ -340,19 +407,58 @@ export function ExcursionDetailWorkspace({
             categoria_servico: srvCategoria,
             nome_item: srvNome.trim(),
             esta_incluido: srvIncluido,
-            valor_opcional_referencia: srvIncluido ? 0 : Number(srvValorOpc || 0),
+            valor_opcional_referencia: srvIncluido ? 0 : parsePtBrNumber(srvValorOpc),
             ordem_exibicao: (detailData.servicos?.length || 0) + 1,
             observacoes: srvObs.trim(),
           },
         ],
       });
       setSrvNome('');
-      setSrvValorOpc('0');
+      setSrvValorOpc('');
       setSrvObs('');
       await onRefreshDetail(detailData.excursao.id);
       onFeedback('Serviço adicionado à excursão.');
     } catch (err) {
       setActionError(err instanceof Error ? err.message : 'Erro ao salvar serviço.');
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleImportCatalogPasseio = async () => {
+    if (!detailData || !canWriteExc || !catPasseioId) return;
+    const passeio = catalogPasseios.find((p) => p.id === catPasseioId);
+    if (!passeio) return;
+    setBusyAction('import-passeio');
+    setActionError(null);
+    try {
+      const obsParts = [
+        passeio.destino ? `${passeio.destino}${passeio.uf ? `/${passeio.uf}` : ''}` : '',
+        passeio.duracao_horas ? `${passeio.duracao_horas}h` : '',
+        passeio.inclui_transporte ? 'Transporte local incluso' : '',
+      ].filter(Boolean);
+      await client.salvarServicosExcursao({
+        id_excursao: detailData.excursao.id,
+        itens: [
+          {
+            id_servico_catalogo: passeio.id,
+            categoria_servico: passeio.categoria || 'Passeios',
+            nome_item: passeio.titulo,
+            esta_incluido: catPasseioIncluido,
+            valor_opcional_referencia: catPasseioIncluido
+              ? 0
+              : parsePtBrNumber(catPasseioValor) || Number(passeio.preco_venda || 0),
+            ordem_exibicao: (detailData.servicos?.length || 0) + 1,
+            observacoes: obsParts.join(' · '),
+          },
+        ],
+      });
+      setCatPasseioId('');
+      setCatPasseioValor('');
+      await onRefreshDetail(detailData.excursao.id);
+      onFeedback(`Passeio "${passeio.titulo}" vinculado à excursão.`);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Erro ao importar passeio.');
     } finally {
       setBusyAction(null);
     }
@@ -558,33 +664,237 @@ export function ExcursionDetailWorkspace({
     }
   };
 
+  const custosAtivos = useMemo(() => {
+    return (detailData?.custos || []).filter(
+      (c) => String(c.status || 'ATIVO') !== 'CANCELADO' && String(c.status || 'ATIVO') !== 'INATIVO'
+    );
+  }, [detailData?.custos]);
+
+  const transporteTemCombustivelIncluso = useMemo(() => {
+    return custosAtivos.some(
+      (c) =>
+        String(c.grupo_categoria || '') === 'TRANSPORTE' &&
+        Boolean(c.combustivel_incluso) &&
+        String(c.id || '') !== custoEditId
+    );
+  }, [custosAtivos, custoEditId]);
+
+  const totaisCustosResumo = useMemo(() => {
+    let previsto = 0;
+    let realizado = 0;
+    const porGrupo: Record<
+      CustoGrupoCategoria,
+      { previsto: number; realizado: number; itens: Array<Record<string, unknown>> }
+    > = {
+      TRANSPORTE: { previsto: 0, realizado: 0, itens: [] },
+      MOTORISTA_EQUIPE: { previsto: 0, realizado: 0, itens: [] },
+      PERNOITE_ALIMENTACAO_EQUIPE: { previsto: 0, realizado: 0, itens: [] },
+      OUTROS: { previsto: 0, realizado: 0, itens: [] },
+    };
+
+    custosAtivos.forEach((c) => {
+      const grpRaw = String(c.grupo_categoria || 'OUTROS').toUpperCase();
+      const grp: CustoGrupoCategoria =
+        grpRaw === 'TRANSPORTE' ||
+        grpRaw === 'MOTORISTA_EQUIPE' ||
+        grpRaw === 'PERNOITE_ALIMENTACAO_EQUIPE'
+          ? grpRaw
+          : 'OUTROS';
+      const itemPrev =
+        Number(c.valor_total_previsto ?? 0) ||
+        Number(c.valor_unitario_previsto || 0) * Number(c.fator_quantidade || 1);
+      const itemReal = Number(c.valor_realizado || 0);
+      previsto += itemPrev;
+      realizado += itemReal;
+      porGrupo[grp].previsto += itemPrev;
+      porGrupo[grp].realizado += itemReal;
+      porGrupo[grp].itens.push(c);
+    });
+
+    return { previsto, realizado, porGrupo };
+  }, [custosAtivos]);
+
+  const calcResult = useMemo(() => {
+    const cap = Number(detailData?.excursao.capacidade_legal_passageiros || 40);
+    const precoCent = toCentavos(detailData?.excursao.preco_venda_padrao || 0);
+    return calcularViabilidadeExcursao({
+      custosFixosCent: toCentavos(calcFixoReais),
+      custoVariavelUnitarioCent: toCentavos(calcVarReais),
+      precoAtualCent: precoCent,
+      capacidadeTotal: cap,
+      metaMinima: Number(calcMetaMinima || 1),
+      ocupacaoSimulada: Number(calcOcupacao || 0),
+      modo: calcModo,
+      taxaPercent: parsePtBrNumber(calcTaxa),
+    });
+  }, [
+    detailData?.excursao.capacidade_legal_passageiros,
+    detailData?.excursao.preco_venda_padrao,
+    calcFixoReais,
+    calcVarReais,
+    calcMetaMinima,
+    calcOcupacao,
+    calcModo,
+    calcTaxa,
+  ]);
+
+  const resetCustoForm = () => {
+    setCustoEditId(null);
+    setCustoGrupo('TRANSPORTE');
+    setCustoCombustivelIncluso(false);
+    setCustoPessoas('2');
+    setCustoNoites('1');
+    setCustoCategoria('Transporte');
+    setCustoDescricao('');
+    setCustoTipo('FIXO');
+    setCustoFornecedorId('');
+    setCustoValor('');
+    setCustoFator('1');
+    setCustoValorRealizado('');
+  };
+
   const handleAddCost = async (e: FormEvent) => {
     e.preventDefault();
     if (!detailData || !canWriteDesp) return;
-    const val = Number(custoValor);
+    const val = parsePtBrNumber(custoValor);
     if (!custoDescricao.trim() || !Number.isFinite(val) || val < 0) {
-      setActionError('Informe descrição e valor unitário válido.');
+      setActionError('Informe descrição e valor unitário previsto válido.');
       return;
     }
+    if (
+      transporteTemCombustivelIncluso &&
+      custoGrupo !== 'TRANSPORTE' &&
+      (custoCategoria.toLowerCase().includes('combust') ||
+        custoDescricao.toLowerCase().includes('combust'))
+    ) {
+      setActionError(
+        'O custo de Transporte já está marcado como "Combustível já incluso". Desmarque essa opção no item de transporte antes de lançar combustível separado.'
+      );
+      return;
+    }
+
+    const pessoasNum = Math.max(1, Math.round(Number(custoPessoas || 1)));
+    const noitesNum = Math.max(1, Math.round(Number(custoNoites || 1)));
+    const fatorFinal =
+      custoGrupo === 'PERNOITE_ALIMENTACAO_EQUIPE'
+        ? pessoasNum * noitesNum
+        : Math.max(1, Number(custoFator || 1));
+    const realizadoNum = custoValorRealizado.trim()
+      ? Math.max(0, parsePtBrNumber(custoValorRealizado))
+      : 0;
+
     setBusyAction('add-cost');
     setActionError(null);
     try {
       await client.salvarCustoExcursao({
+        ...(custoEditId ? { id: custoEditId } : {}),
         id_excursao: detailData.excursao.id,
         id_fornecedor: custoFornecedorId || undefined,
+        grupo_categoria: custoGrupo,
+        ...(custoGrupo === 'TRANSPORTE'
+          ? { combustivel_incluso: custoCombustivelIncluso }
+          : {}),
+        ...(custoGrupo === 'PERNOITE_ALIMENTACAO_EQUIPE'
+          ? { qtd_pessoas: pessoasNum, qtd_noites: noitesNum }
+          : {}),
         categoria: custoCategoria,
         descricao: custoDescricao.trim(),
         tipo_custo: custoTipo,
         valor_unitario_previsto: val,
-        fator_quantidade: Math.max(1, Number(custoFator || 1)),
+        fator_quantidade: fatorFinal,
+        valor_realizado: Number.isFinite(realizadoNum) ? realizadoNum : 0,
       });
-      setCustoDescricao('');
-      setCustoValor('');
-      setCustoFator('1');
+      resetCustoForm();
       await onRefreshDetail(detailData.excursao.id);
-      onFeedback('Custo previsto registrado e ponto de equilíbrio recalculado.');
+      onFeedback(
+        custoEditId
+          ? 'Custo operacional atualizado e ponto de equilíbrio recalculado.'
+          : 'Custo previsto registrado e ponto de equilíbrio recalculado.'
+      );
     } catch (err) {
       setActionError(err instanceof Error ? err.message : 'Erro ao salvar custo.');
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleInactivateCost = async (c: Record<string, unknown>) => {
+    if (!detailData || !canWriteDesp || !c.id) return;
+    setBusyAction(`del-cost-${String(c.id)}`);
+    setActionError(null);
+    try {
+      await client.salvarCustoExcursao({
+        id: String(c.id),
+        id_excursao: detailData.excursao.id,
+        id_fornecedor: c.id_fornecedor ? String(c.id_fornecedor) : undefined,
+        grupo_categoria: String(c.grupo_categoria || 'OUTROS'),
+        categoria: String(c.categoria || 'Outros'),
+        descricao: String(c.descricao || 'Custo removido'),
+        tipo_custo:
+          String(c.tipo_custo) === 'VARIAVEL_PASSAGEIRO' ? 'VARIAVEL_PASSAGEIRO' : 'FIXO',
+        valor_unitario_previsto: Number(c.valor_unitario_previsto || 0),
+        fator_quantidade: Number(c.fator_quantidade || 1),
+        valor_realizado: Number(c.valor_realizado || 0),
+        status: 'CANCELADO',
+        motivo: 'Remoção de custo planejado na revisão orçamentária',
+      });
+      if (custoEditId === String(c.id)) resetCustoForm();
+      await onRefreshDetail(detailData.excursao.id);
+      onFeedback('Item de custo removido do orçamento.');
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Erro ao remover custo.');
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleApplyCalculatorPrice = async () => {
+    if (!detailData || !canWriteExc || calcResult.erroCalculo) return;
+    const novoPreco = fromCentavos(calcResult.precoSugeridoCent);
+    const metaMin = Math.max(1, Math.round(Number(calcMetaMinima || 1)));
+    setBusyAction('apply-price');
+    setActionError(null);
+    try {
+      await client.atualizarExcursao({
+        id_excursao: detailData.excursao.id,
+        preco_venda_padrao: novoPreco,
+        qtd_minima_viabilidade: metaMin,
+        motivo: `Atualização de preço via calculadora (${calcModo} ${calcTaxa}%)`,
+      });
+      await onRefreshDetail(detailData.excursao.id);
+      await onExcursionsMutated();
+      onFeedback(`Preço padrão atualizado para ${moneyExact(novoPreco)} nesta excursão.`);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Erro ao aplicar preço na excursão.');
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleSaveCalculatorScenario = async () => {
+    if (!detailData || !canSimulacoes) return;
+    const pax = Math.max(0, Math.round(Number(calcOcupacao || 0)));
+    const precoUsado =
+      !calcResult.erroCalculo && calcResult.precoSugeridoCent > 0
+        ? fromCentavos(calcResult.precoSugeridoCent)
+        : Number(detailData.excursao.preco_venda_padrao || 0);
+    const nomeCenario = `Viabilidade ${pax} pax (${calcModo === 'MARGEM' ? 'Margem' : 'Markup'} ${calcTaxa}%)`;
+    setBusyAction('save-calc-sim');
+    setActionError(null);
+    try {
+      await client.criarSimulacaoOcupacao({
+        id_excursao: detailData.excursao.id,
+        nome_cenario: nomeCenario,
+        ocupacao_simulada_qtd: pax,
+        preco_simulado_passageiro: precoUsado,
+        custo_fixo_referencia: calcFixoReais,
+        custo_variavel_unitario_referencia: calcVarReais,
+        cenario_selecionado: true,
+      });
+      await onRefreshDetail(detailData.excursao.id);
+      onFeedback(`Cenário "${nomeCenario}" salvo no histórico.`);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Erro ao salvar cenário.');
     } finally {
       setBusyAction(null);
     }
@@ -594,7 +904,7 @@ export function ExcursionDetailWorkspace({
     e.preventDefault();
     if (!detailData || !canSimulacoes) return;
     const qtd = Number(simOcupacao);
-    const preco = Number(simPreco);
+    const preco = parsePtBrNumber(simPreco);
     if (!simNome.trim() || !Number.isFinite(qtd) || !Number.isFinite(preco)) {
       setActionError('Preencha nome do cenário, ocupação e preço.');
       return;
@@ -703,6 +1013,26 @@ export function ExcursionDetailWorkspace({
                       </div>
 
                       <div className="flex flex-wrap gap-2">
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          onClick={() => {
+                            const nextText = buildExcursionWhatsAppMessage({
+                              excursao: exc,
+                              embarques: detailData.embarques,
+                              servicos: detailData.servicos,
+                              modo: wppModo,
+                              vagasDisponiveis: detailData.ocupacao_live.vagas_disponiveis,
+                            });
+                            setWppText(nextText);
+                            setWppCopied(false);
+                            setWppOpen(true);
+                          }}
+                        >
+                          <MessageSquare size={14} />
+                          Gerar WhatsApp
+                        </Button>
                         {onNavigateToReservations && !isTerminal && (
                           <Button
                             type="button"
@@ -776,6 +1106,41 @@ export function ExcursionDetailWorkspace({
                         </span>
                       </div>
                     </div>
+
+                    {Array.isArray(exc.cidades_roteiro) && exc.cidades_roteiro.length > 0 && (
+                      <div className="detail-boarding">
+                        <MapPin size={18} />
+                        <div className="w-full space-y-1.5">
+                          <small>
+                            Cidades do roteiro ({exc.cidades_roteiro.length} parada
+                            {exc.cidades_roteiro.length > 1 ? 's' : ''})
+                          </small>
+                          <div className="flex flex-wrap gap-2">
+                            {exc.cidades_roteiro.map((parada, idx) => (
+                              <div
+                                key={`${parada.cidade}-${idx}`}
+                                className="rounded-lg border border-sky-400/20 bg-sky-500/10 px-2.5 py-1.5 text-xs text-slate-100"
+                              >
+                                <span className="font-semibold">
+                                  {parada.ordem ?? idx + 1}. {parada.cidade}
+                                  {parada.uf ? `/${parada.uf}` : ''}
+                                </span>
+                                {parada.qtd_noites ? (
+                                  <span className="ml-1.5 text-[11px] text-sky-200 tabular-nums">
+                                    · {parada.qtd_noites} noite{parada.qtd_noites > 1 ? 's' : ''}
+                                  </span>
+                                ) : null}
+                                {parada.observacoes ? (
+                                  <span className="block text-[11px] text-slate-300 mt-0.5">
+                                    {parada.observacoes}
+                                  </span>
+                                ) : null}
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      </div>
+                    )}
 
                     <div className="detail-boarding">
                       <Bus size={18} />
@@ -971,26 +1336,85 @@ export function ExcursionDetailWorkspace({
                                     · {srv.esta_incluido ? 'Incluso' : `Opcional (${moneyExact(Number(srv.valor_opcional_referencia || 0))})`}
                                   </span>
                                 </div>
-                                <div className="text-[11px] text-slate-400">
-                                  {srv.categoria_servico}
-                                  {srv.observacoes ? ` · ${srv.observacoes}` : ''}
+                                  <div className="text-[11px] text-slate-400">
+                                    {srv.categoria_servico}
+                                    {srv.id_servico_catalogo ? ' · Catálogo de Passeios' : ''}
+                                    {srv.observacoes ? ` · ${srv.observacoes}` : ''}
+                                  </div>
                                 </div>
-                              </div>
-                              {canWriteExc && !isTerminal && (
-                                <Button
-                                  type="button"
-                                  variant="ghost"
-                                  size="icon"
-                                  disabled={busyAction !== null}
-                                  onClick={() => void handleDeleteServico(srv.id)}
-                                  aria-label="Remover serviço"
-                                >
-                                  <Trash2 size={13} className="text-red-400" />
-                                </Button>
-                              )}
-                            </li>
-                          ))}
-                        </ul>
+                                {canWriteExc && !isTerminal && (
+                                  <Button
+                                    type="button"
+                                    variant="ghost"
+                                    size="icon"
+                                    disabled={busyAction !== null}
+                                    onClick={() => void handleDeleteServico(srv.id)}
+                                    aria-label="Remover serviço"
+                                  >
+                                    <Trash2 size={13} className="text-red-400" />
+                                  </Button>
+                                )}
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+
+                      {canWriteExc && !isTerminal && catalogPasseios.length > 0 && (
+                        <div className="rounded-lg border border-sky-400/20 bg-sky-500/5 p-2.5 space-y-2">
+                          <div className="text-[11px] font-semibold text-sky-200">
+                            Importar passeio do catálogo
+                          </div>
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                            <select
+                              value={catPasseioId}
+                              onChange={(e) => {
+                                const pid = e.target.value;
+                                setCatPasseioId(pid);
+                                const found = catalogPasseios.find((p) => p.id === pid);
+                                if (found) {
+                                  setCatPasseioValor(String(found.preco_venda || 0));
+                                }
+                              }}
+                              className="min-h-9 rounded-lg border border-white/10 bg-black/30 px-2 text-xs text-slate-100 sm:col-span-2"
+                            >
+                              <option value="">Selecionar passeio cadastrado...</option>
+                              {catalogPasseios.map((p) => (
+                                <option key={p.id} value={p.id}>
+                                  {p.titulo}
+                                  {p.destino ? ` (${p.destino}${p.uf ? `/${p.uf}` : ''})` : ''} —{' '}
+                                  {moneyExact(p.preco_venda)}
+                                </option>
+                              ))}
+                            </select>
+                            <label className="flex items-center gap-2 text-xs text-slate-200 px-1">
+                              <input
+                                type="checkbox"
+                                checked={catPasseioIncluido}
+                                onChange={(e) => setCatPasseioIncluido(e.target.checked)}
+                              />
+                              Incluso no pacote
+                            </label>
+                            {!catPasseioIncluido && (
+                              <CurrencyInput
+                                allowEmpty
+                                value={catPasseioValor}
+                                onRawStringChange={(s) => setCatPasseioValor(s)}
+                                placeholder="Valor opcional (R$)"
+                                className="min-h-9 rounded-lg border border-white/10 bg-black/30 px-2.5 text-xs text-slate-100"
+                              />
+                            )}
+                          </div>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            disabled={!catPasseioId || busyAction !== null}
+                            onClick={() => void handleImportCatalogPasseio()}
+                          >
+                            <Plus size={13} />
+                            Adicionar do catálogo
+                          </Button>
+                        </div>
                       )}
 
                       {canWriteExc && !isTerminal && (
@@ -1027,14 +1451,12 @@ export function ExcursionDetailWorkspace({
                           />
                           <div className="grid grid-cols-2 gap-2">
                             {!srvIncluido && (
-                              <input
-                                type="number"
-                                min={0}
-                                step="0.01"
+                              <CurrencyInput
+                                allowEmpty
                                 value={srvValorOpc}
-                                onChange={(e) => setSrvValorOpc(e.target.value)}
+                                onRawStringChange={(s) => setSrvValorOpc(s)}
                                 placeholder="Valor opcional (R$)"
-                                className="min-h-9 rounded-lg border border-white/10 bg-black/25 px-2.5 text-xs text-slate-100 tabular-nums"
+                                className="min-h-9 rounded-lg border border-white/10 bg-black/25 px-2.5 text-xs text-slate-100"
                               />
                             )}
                             <input
@@ -1541,101 +1963,551 @@ export function ExcursionDetailWorkspace({
                       </div>
                     )}
 
-                    {/* Custos planejados */}
+                    {/* Custos categorizados (Previsto vs Realizado) */}
                     <div className="rounded-xl border border-white/10 bg-white/[0.03] p-3 space-y-3">
-                      <h4 className="text-xs font-semibold text-slate-100">
-                        Custos orçados ({detailData.custos?.length || 0})
-                      </h4>
-                      {(detailData.custos || []).length > 0 && (
-                        <ul className="divide-y divide-white/5 text-xs">
-                          {(detailData.custos || []).map((c, idx) => (
-                            <li key={String(c.id || idx)} className="py-2 flex items-center justify-between gap-2">
-                              <div>
-                                <strong className="text-slate-100">{String(c.descricao || '')}</strong>
-                                <span className="block text-[11px] text-slate-400">
-                                  {String(c.categoria || '')} · {String(c.tipo_custo || '')} · Fator:{' '}
-                                  {Number(c.fator_quantidade || 1)}
-                                </span>
-                              </div>
-                              <div className="tabular-nums font-medium text-slate-100">
-                                {moneyExact(
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <h4 className="text-xs font-semibold text-slate-100">
+                            Custos categorizados da excursão ({custosAtivos.length})
+                          </h4>
+                          <p className="text-[11px] text-slate-400 tabular-nums">
+                            Previsto: <strong className="text-slate-200">{moneyExact(totaisCustosResumo.previsto)}</strong> · Realizado:{' '}
+                            <strong className="text-sky-300">{moneyExact(totaisCustosResumo.realizado)}</strong>
+                          </p>
+                        </div>
+                        {transporteTemCombustivelIncluso && (
+                          <span className="rounded border border-emerald-400/30 bg-emerald-500/10 px-2 py-0.5 text-[10px] text-emerald-200">
+                            Combustível incluso no transporte
+                          </span>
+                        )}
+                      </div>
+
+                      {(
+                        [
+                          ['TRANSPORTE', 'Transporte e Fretamento'],
+                          ['MOTORISTA_EQUIPE', 'Motorista / Equipe'],
+                          ['PERNOITE_ALIMENTACAO_EQUIPE', 'Pernoite e Alimentação da Equipe'],
+                          ['OUTROS', 'Outros Custos Operacionais'],
+                        ] as Array<[CustoGrupoCategoria, string]>
+                      ).map(([grpKey, grpLabel]) => {
+                        const bucket = totaisCustosResumo.porGrupo[grpKey];
+                        if (bucket.itens.length === 0) return null;
+                        return (
+                          <div key={grpKey} className="rounded-lg border border-white/10 bg-black/20 p-2.5 space-y-2">
+                            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] border-b border-white/10 pb-1.5">
+                              <strong className="text-slate-200">{grpLabel}</strong>
+                              <span className="tabular-nums text-slate-400">
+                                Previsto <strong className="text-slate-200">{moneyExact(bucket.previsto)}</strong> · Realizado{' '}
+                                <strong className="text-sky-300">{moneyExact(bucket.realizado)}</strong>
+                              </span>
+                            </div>
+                            <ul className="divide-y divide-white/5 text-xs">
+                              {bucket.itens.map((c, idx) => {
+                                const prevTotal =
+                                  Number(c.valor_total_previsto ?? 0) ||
                                   Number(c.valor_unitario_previsto || 0) *
-                                    Number(c.fator_quantidade || 1)
-                                )}
-                              </div>
-                            </li>
-                          ))}
-                        </ul>
-                      )}
+                                    Number(c.fator_quantidade || 1);
+                                const realVal = Number(c.valor_realizado || 0);
+                                return (
+                                  <li
+                                    key={String(c.id || idx)}
+                                    className="py-2 flex flex-wrap items-center justify-between gap-2"
+                                  >
+                                    <div>
+                                      <div className="flex flex-wrap items-center gap-1.5">
+                                        <strong className="text-slate-100">
+                                          {String(c.descricao || '')}
+                                        </strong>
+                                        {Boolean(c.combustivel_incluso) && (
+                                          <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] text-emerald-200">
+                                            Combustível incluso
+                                          </span>
+                                        )}
+                                      </div>
+                                      <span className="block text-[11px] text-slate-400 tabular-nums">
+                                        {String(c.categoria || '')} ·{' '}
+                                        {String(c.tipo_custo || '') === 'FIXO'
+                                          ? 'Fixo'
+                                          : 'Variável/pax'}
+                                        {grpKey === 'PERNOITE_ALIMENTACAO_EQUIPE' &&
+                                        c.qtd_pessoas &&
+                                        c.qtd_noites
+                                          ? ` · ${Number(c.qtd_pessoas)} pessoa(s) × ${Number(c.qtd_noites)} noite(s) × ${moneyExact(Number(c.valor_unitario_previsto || 0))}`
+                                          : ` · Fator ${Number(c.fator_quantidade || 1)}`}
+                                      </span>
+                                    </div>
+                                    <div className="flex items-center gap-2">
+                                      <div className="text-right tabular-nums">
+                                        <div className="font-medium text-slate-100">
+                                          {moneyExact(prevTotal)}
+                                        </div>
+                                        {realVal > 0 && (
+                                          <div className="text-[11px] text-sky-300">
+                                            Real: {moneyExact(realVal)}
+                                          </div>
+                                        )}
+                                      </div>
+                                      {canWriteDesp && !isTerminal && (
+                                        <div className="flex items-center gap-1">
+                                          <Button
+                                            type="button"
+                                            size="icon"
+                                            variant="ghost"
+                                            onClick={() => {
+                                              setCustoEditId(String(c.id));
+                                              setCustoGrupo(grpKey);
+                                              setCustoCombustivelIncluso(
+                                                Boolean(c.combustivel_incluso)
+                                              );
+                                              setCustoPessoas(String(c.qtd_pessoas || 2));
+                                              setCustoNoites(String(c.qtd_noites || 1));
+                                              setCustoCategoria(String(c.categoria || 'Transporte'));
+                                              setCustoDescricao(String(c.descricao || ''));
+                                              setCustoTipo(
+                                                String(c.tipo_custo) === 'VARIAVEL_PASSAGEIRO'
+                                                  ? 'VARIAVEL_PASSAGEIRO'
+                                                  : 'FIXO'
+                                              );
+                                              setCustoFornecedorId(String(c.id_fornecedor || ''));
+                                              setCustoValor(
+                                                String(Number(c.valor_unitario_previsto || 0))
+                                              );
+                                              setCustoFator(String(c.fator_quantidade || 1));
+                                              setCustoValorRealizado(
+                                                c.valor_realizado ? String(c.valor_realizado) : ''
+                                              );
+                                            }}
+                                            aria-label="Editar custo"
+                                          >
+                                            <Pencil size={12} />
+                                          </Button>
+                                          <Button
+                                            type="button"
+                                            size="icon"
+                                            variant="ghost"
+                                            disabled={busyAction !== null}
+                                            onClick={() => void handleInactivateCost(c)}
+                                            aria-label="Remover custo"
+                                          >
+                                            <Trash2 size={12} className="text-red-400" />
+                                          </Button>
+                                        </div>
+                                      )}
+                                    </div>
+                                  </li>
+                                );
+                              })}
+                            </ul>
+                          </div>
+                        );
+                      })}
 
                       {canWriteDesp && !isTerminal && (
-                        <form onSubmit={handleAddCost} className="grid grid-cols-1 sm:grid-cols-6 gap-2 border-t border-white/10 pt-3">
-                          <select
-                            value={custoCategoria}
-                            onChange={(e) => setCustoCategoria(e.target.value)}
-                            className="min-h-9 rounded-lg border border-white/10 bg-black/25 px-2 text-xs text-slate-100"
-                          >
-                            <option value="Transporte">Transporte</option>
-                            <option value="Hospedagem">Hospedagem</option>
-                            <option value="Alimentação">Alimentação</option>
-                            <option value="Guia/Receptivo">Guia/Receptivo</option>
-                            <option value="Ingressos">Ingressos</option>
-                            <option value="Taxas">Taxas / Pedágio</option>
-                          </select>
-                          <input
-                            type="text"
-                            required
-                            value={custoDescricao}
-                            onChange={(e) => setCustoDescricao(e.target.value)}
-                            placeholder="Descrição do custo *"
-                            className="sm:col-span-2 min-h-9 rounded-lg border border-white/10 bg-black/25 px-2.5 text-xs text-slate-100"
-                          />
-                          <select
-                            value={custoTipo}
-                            onChange={(e) =>
-                              setCustoTipo(e.target.value as 'FIXO' | 'VARIAVEL_PASSAGEIRO')
-                            }
-                            className="min-h-9 rounded-lg border border-white/10 bg-black/25 px-2 text-xs text-slate-100"
-                          >
-                            <option value="FIXO">Custo fixo</option>
-                            <option value="VARIAVEL_PASSAGEIRO">Variável / pax</option>
-                          </select>
-                          <input
-                            type="number"
-                            min={0}
-                            step="0.01"
-                            required
-                            value={custoValor}
-                            onChange={(e) => setCustoValor(e.target.value)}
-                            placeholder="Valor (R$)"
-                            className="min-h-9 rounded-lg border border-white/10 bg-black/25 px-2.5 text-xs text-slate-100 tabular-nums"
-                          />
-                          <Button type="submit" size="sm" disabled={busyAction !== null}>
-                            <Plus size={13} />
-                            Salvar custo
-                          </Button>
-                          <select
-                            value={custoFornecedorId}
-                            onChange={(e) => setCustoFornecedorId(e.target.value)}
-                            className="sm:col-span-4 min-h-9 rounded-lg border border-white/10 bg-black/25 px-2 text-xs text-slate-100"
-                          >
-                            <option value="">Fornecedor vinculado (opcional)</option>
-                            {suppliers.map((s) => (
-                              <option key={s.id} value={s.id}>
-                                {s.nome_fantasia || s.razao_social_ou_nome}
+                        <form onSubmit={handleAddCost} className="space-y-2.5 border-t border-white/10 pt-3">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs font-medium text-slate-200">
+                              {custoEditId ? 'Editar lançamento de custo' : 'Adicionar custo planejado / realizado'}
+                            </span>
+                            {custoEditId && (
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="ghost"
+                                onClick={resetCustoForm}
+                              >
+                                Cancelar edição
+                              </Button>
+                            )}
+                          </div>
+
+                          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                            <select
+                              value={custoGrupo}
+                              onChange={(e) => {
+                                const next = e.target.value as CustoGrupoCategoria;
+                                setCustoGrupo(next);
+                                if (next === 'TRANSPORTE') setCustoCategoria('Transporte');
+                                else if (next === 'MOTORISTA_EQUIPE') setCustoCategoria('Motorista/Equipe');
+                                else if (next === 'PERNOITE_ALIMENTACAO_EQUIPE')
+                                  setCustoCategoria('Hospedagem/Alimentação Equipe');
+                                else setCustoCategoria('Outros');
+                              }}
+                              className="min-h-9 rounded-lg border border-white/10 bg-black/25 px-2 text-xs text-slate-100"
+                            >
+                              <option value="TRANSPORTE">Transporte / Fretamento</option>
+                              <option value="MOTORISTA_EQUIPE">Motorista / Equipe</option>
+                              <option value="PERNOITE_ALIMENTACAO_EQUIPE">
+                                Pernoite e Alimentação da Equipe
                               </option>
-                            ))}
-                          </select>
+                              <option value="OUTROS">Outros Custos</option>
+                            </select>
+
+                            <select
+                              value={custoCategoria}
+                              onChange={(e) => setCustoCategoria(e.target.value)}
+                              className="min-h-9 rounded-lg border border-white/10 bg-black/25 px-2 text-xs text-slate-100"
+                            >
+                              <option value="Transporte">Transporte / Fretamento</option>
+                              <option value="Combustível">Combustível</option>
+                              <option value="Motorista/Equipe">Motorista / Guia / Equipe</option>
+                              <option value="Hospedagem/Alimentação Equipe">
+                                Pernoite / Alimentação Equipe
+                              </option>
+                              <option value="Hospedagem">Hospedagem Passageiros</option>
+                              <option value="Alimentação">Alimentação Passageiros</option>
+                              <option value="Ingressos">Ingressos / Passeios</option>
+                              <option value="Taxas">Taxas / Pedágio / Estacionamento</option>
+                              <option value="Outros">Outros</option>
+                            </select>
+
+                            <select
+                              value={custoTipo}
+                              onChange={(e) =>
+                                setCustoTipo(e.target.value as 'FIXO' | 'VARIAVEL_PASSAGEIRO')
+                              }
+                              className="min-h-9 rounded-lg border border-white/10 bg-black/25 px-2 text-xs text-slate-100"
+                            >
+                              <option value="FIXO">Custo fixo da excursão</option>
+                              <option value="VARIAVEL_PASSAGEIRO">Custo variável por passageiro</option>
+                            </select>
+                          </div>
+
+                          {custoGrupo === 'TRANSPORTE' && (
+                            <label className="flex items-center gap-2 rounded-lg border border-white/10 bg-black/20 px-2.5 py-2 text-xs text-slate-200">
+                              <input
+                                type="checkbox"
+                                checked={custoCombustivelIncluso}
+                                onChange={(e) => setCustoCombustivelIncluso(e.target.checked)}
+                              />
+                              <span>
+                                Combustível já incluso no transporte? (Evita lançar combustível em duplicidade)
+                              </span>
+                            </label>
+                          )}
+
+                          {custoGrupo === 'PERNOITE_ALIMENTACAO_EQUIPE' && (
+                            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 rounded-lg border border-sky-400/20 bg-sky-500/5 p-2.5">
+                              <label className="text-[11px] text-slate-300 space-y-1">
+                                <span>Qtd. pessoas (motorista/guia)</span>
+                                <input
+                                  type="number"
+                                  min={1}
+                                  value={custoPessoas}
+                                  onChange={(e) => setCustoPessoas(e.target.value)}
+                                  className="w-full min-h-8 rounded border border-white/10 bg-black/30 px-2 text-xs text-slate-100 tabular-nums"
+                                />
+                              </label>
+                              <label className="text-[11px] text-slate-300 space-y-1">
+                                <span>Qtd. noites / diárias</span>
+                                <input
+                                  type="number"
+                                  min={1}
+                                  value={custoNoites}
+                                  onChange={(e) => setCustoNoites(e.target.value)}
+                                  className="w-full min-h-8 rounded border border-white/10 bg-black/30 px-2 text-xs text-slate-100 tabular-nums"
+                                />
+                              </label>
+                              <div className="flex items-end text-[11px] text-sky-200 tabular-nums pb-1">
+                                Total calculado:{' '}
+                                <strong className="ml-1">
+                                  {moneyExact(
+                                    Math.max(1, Number(custoPessoas || 1)) *
+                                      Math.max(1, Number(custoNoites || 1)) *
+                                      Math.max(0, parsePtBrNumber(custoValor) || 0)
+                                  )}
+                                </strong>
+                              </div>
+                            </div>
+                          )}
+
+                          <div className="grid grid-cols-1 sm:grid-cols-6 gap-2">
+                            <input
+                              type="text"
+                              required
+                              value={custoDescricao}
+                              onChange={(e) => setCustoDescricao(e.target.value)}
+                              placeholder="Descrição do custo *"
+                              className="sm:col-span-2 min-h-9 rounded-lg border border-white/10 bg-black/25 px-2.5 text-xs text-slate-100"
+                            />
+                            <CurrencyInput
+                              allowEmpty
+                              required
+                              value={custoValor}
+                              onRawStringChange={(s) => setCustoValor(s)}
+                              placeholder={
+                                custoGrupo === 'PERNOITE_ALIMENTACAO_EQUIPE'
+                                  ? 'Valor pessoa/noite (R$)'
+                                  : 'Valor unit. previsto (R$)'
+                              }
+                              className="min-h-9 rounded-lg border border-white/10 bg-black/25 px-2.5 text-xs text-slate-100"
+                            />
+                            {custoGrupo !== 'PERNOITE_ALIMENTACAO_EQUIPE' && (
+                              <input
+                                type="number"
+                                min={1}
+                                value={custoFator}
+                                onChange={(e) => setCustoFator(e.target.value)}
+                                placeholder="Qtd / Fator"
+                                className="min-h-9 rounded-lg border border-white/10 bg-black/25 px-2.5 text-xs text-slate-100 tabular-nums"
+                              />
+                            )}
+                            <CurrencyInput
+                              allowEmpty
+                              value={custoValorRealizado}
+                              onRawStringChange={(s) => setCustoValorRealizado(s)}
+                              placeholder="Valor realizado (R$)"
+                              className="min-h-9 rounded-lg border border-white/10 bg-black/25 px-2.5 text-xs text-slate-100"
+                            />
+                            <Button
+                              type="submit"
+                              size="sm"
+                              disabled={busyAction !== null}
+                              className={
+                                custoGrupo === 'PERNOITE_ALIMENTACAO_EQUIPE' ? 'sm:col-span-2' : ''
+                              }
+                            >
+                              <Plus size={13} />
+                              {custoEditId ? 'Atualizar custo' : 'Salvar custo'}
+                            </Button>
+                            <select
+                              value={custoFornecedorId}
+                              onChange={(e) => setCustoFornecedorId(e.target.value)}
+                              className="sm:col-span-6 min-h-9 rounded-lg border border-white/10 bg-black/25 px-2 text-xs text-slate-100"
+                            >
+                              <option value="">Fornecedor vinculado (opcional)</option>
+                              {suppliers.map((s) => (
+                                <option key={s.id} value={s.id}>
+                                  {s.nome_fantasia || s.razao_social_ou_nome}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                        </form>
+                      )}
+                    </div>
+
+                    {/* Calculadora de Viabilidade e Precificacao */}
+                    <div className="rounded-xl border border-sky-400/20 bg-sky-500/[0.04] p-3.5 space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <h4 className="text-xs font-semibold text-slate-100 flex items-center gap-1.5">
+                            <Calculator size={14} className="text-sky-400" />
+                            Calculadora de Viabilidade e Precificação
+                          </h4>
+                          <p className="text-[11px] text-slate-400">
+                            Simule ocupação, ponto de equilíbrio, markup sobre custo ou margem sobre venda antes de ajustar a tarifa.
+                          </p>
+                        </div>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          onClick={() => {
+                            setCalcFixoReais(Number(detailData.painel_financeiro?.custo_fixo_previsto || 0));
+                            setCalcVarReais(Number(detailData.painel_financeiro?.custo_variavel_unitario || 0));
+                          }}
+                        >
+                          Sincronizar custos orçados
+                        </Button>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 text-xs">
+                        <label className="space-y-1 text-slate-300">
+                          <span>Custo fixo base (R$)</span>
+                          <CurrencyInput
+                            allowEmpty
+                            value={calcFixoReais}
+                            onValueChange={(v) => setCalcFixoReais(v)}
+                            className="w-full min-h-9 rounded-lg border border-white/10 bg-black/30 px-2.5 text-xs text-slate-100"
+                          />
+                        </label>
+                        <label className="space-y-1 text-slate-300">
+                          <span>Variável / pax (R$)</span>
+                          <CurrencyInput
+                            allowEmpty
+                            value={calcVarReais}
+                            onValueChange={(v) => setCalcVarReais(v)}
+                            className="w-full min-h-9 rounded-lg border border-white/10 bg-black/30 px-2.5 text-xs text-slate-100"
+                          />
+                        </label>
+                        <label className="space-y-1 text-slate-300">
+                          <span>Ocupação simulada (pax)</span>
                           <input
                             type="number"
                             min={1}
-                            value={custoFator}
-                            onChange={(e) => setCustoFator(e.target.value)}
-                            placeholder="Qtd / Fator"
-                            className="sm:col-span-2 min-h-9 rounded-lg border border-white/10 bg-black/25 px-2.5 text-xs text-slate-100 tabular-nums"
+                            max={Math.max(1, exc.capacidade_legal_passageiros)}
+                            value={calcOcupacao}
+                            onChange={(e) => setCalcOcupacao(e.target.value)}
+                            className="w-full min-h-9 rounded-lg border border-white/10 bg-black/30 px-2.5 text-xs text-slate-100 tabular-nums"
                           />
-                        </form>
+                        </label>
+                        <label className="space-y-1 text-slate-300">
+                          <span>Mínimo viável (pax)</span>
+                          <input
+                            type="number"
+                            min={1}
+                            max={Math.max(1, exc.capacidade_legal_passageiros)}
+                            value={calcMetaMinima}
+                            onChange={(e) => setCalcMetaMinima(e.target.value)}
+                            className="w-full min-h-9 rounded-lg border border-white/10 bg-black/30 px-2.5 text-xs text-slate-100 tabular-nums"
+                          />
+                        </label>
+                        <label className="space-y-1 text-slate-300">
+                          <span>Modo de cálculo</span>
+                          <select
+                            value={calcModo}
+                            onChange={(e) => setCalcModo(e.target.value as ModoPrecificacao)}
+                            className="w-full min-h-9 rounded-lg border border-white/10 bg-black/30 px-2 text-xs text-slate-100"
+                          >
+                            <option value="MARKUP">Markup sobre custo</option>
+                            <option value="MARGEM">Margem sobre venda</option>
+                          </select>
+                        </label>
+                        <label className="space-y-1 text-slate-300">
+                          <span>Taxa desejada (%)</span>
+                          <input
+                            type="number"
+                            step="0.5"
+                            value={calcTaxa}
+                            onChange={(e) => setCalcTaxa(e.target.value)}
+                            className="w-full min-h-9 rounded-lg border border-white/10 bg-black/30 px-2.5 text-xs text-slate-100 tabular-nums"
+                          />
+                        </label>
+                      </div>
+
+                      {calcResult.erroCalculo && (
+                        <div className="rounded-lg border border-rose-400/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">
+                          {calcResult.erroCalculo}
+                        </div>
                       )}
+
+                      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 text-xs tabular-nums">
+                        <div className="rounded-lg border border-white/10 bg-black/25 p-2.5">
+                          <span className="text-[11px] text-slate-400 block">Custo total / pax</span>
+                          <strong className="text-slate-100">
+                            {moneyExact(fromCentavos(calcResult.custoTotalUnitarioCent))}
+                          </strong>
+                        </div>
+                        <div className="rounded-lg border border-white/10 bg-black/25 p-2.5">
+                          <span className="text-[11px] text-slate-400 block">Preço sugerido</span>
+                          <strong className="text-sky-300">
+                            {calcResult.erroCalculo
+                              ? '—'
+                              : moneyExact(fromCentavos(calcResult.precoSugeridoCent))}
+                          </strong>
+                        </div>
+                        <div className="rounded-lg border border-white/10 bg-black/25 p-2.5">
+                          <span className="text-[11px] text-slate-400 block">Lucro (preço sugerido)</span>
+                          <strong
+                            className={
+                              calcResult.lucroSugeridoNaOcupacaoCent >= 0
+                                ? 'text-emerald-300'
+                                : 'text-rose-300'
+                            }
+                          >
+                            {calcResult.erroCalculo
+                              ? '—'
+                              : moneyExact(fromCentavos(calcResult.lucroSugeridoNaOcupacaoCent))}
+                          </strong>
+                        </div>
+                        <div className="rounded-lg border border-white/10 bg-black/25 p-2.5">
+                          <span className="text-[11px] text-slate-400 block">Lucro / pax</span>
+                          <strong className="text-slate-100">
+                            {calcResult.erroCalculo
+                              ? '—'
+                              : moneyExact(fromCentavos(calcResult.lucroPorPassageiroSugeridoCent))}
+                          </strong>
+                        </div>
+                        <div className="rounded-lg border border-white/10 bg-black/25 p-2.5">
+                          <span className="text-[11px] text-slate-400 block">Markup / Margem real</span>
+                          <strong className="text-slate-100">
+                            {calcResult.erroCalculo
+                              ? '—'
+                              : `${calcResult.markupRealSugeridoPercent}% / ${calcResult.margemRealSugeridoPercent}%`}
+                          </strong>
+                        </div>
+                        <div className="rounded-lg border border-white/10 bg-black/25 p-2.5">
+                          <span className="text-[11px] text-slate-400 block">Break-even (sugerido)</span>
+                          <strong className="text-amber-300">
+                            {calcResult.pontoEquilibrioSugerido === 'INVIAVEL'
+                              ? 'Inviável'
+                              : `${calcResult.pontoEquilibrioSugerido} pax`}
+                          </strong>
+                        </div>
+                      </div>
+
+                      <div className="overflow-x-auto rounded-lg border border-white/10">
+                        <table className="occupancy-table">
+                          <thead>
+                            <tr>
+                              <th>Faixa de ocupação</th>
+                              <th>Custo total</th>
+                              <th>Receita (atual)</th>
+                              <th>Lucro (atual)</th>
+                              <th>Receita (sugerida)</th>
+                              <th>Lucro (sugerido)</th>
+                            </tr>
+                          </thead>
+                          <tbody className="tabular-nums">
+                            {calcResult.comparativos.map((row) => (
+                              <tr key={row.chave}>
+                                <td>{row.label}</td>
+                                <td>{moneyExact(fromCentavos(row.custoTotalCent))}</td>
+                                <td>{moneyExact(fromCentavos(row.receitaAtualCent))}</td>
+                                <td
+                                  className={
+                                    row.lucroAtualCent >= 0 ? 'text-emerald-300' : 'text-rose-300'
+                                  }
+                                >
+                                  {moneyExact(fromCentavos(row.lucroAtualCent))}
+                                </td>
+                                <td>
+                                  {calcResult.erroCalculo
+                                    ? '—'
+                                    : moneyExact(fromCentavos(row.receitaSugeridaCent))}
+                                </td>
+                                <td
+                                  className={
+                                    row.lucroSugeridoCent >= 0
+                                      ? 'text-emerald-300'
+                                      : 'text-rose-300'
+                                  }
+                                >
+                                  {calcResult.erroCalculo
+                                    ? '—'
+                                    : `${moneyExact(fromCentavos(row.lucroSugeridoCent))} (${row.margemSugeridaPercent}%)`}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+
+                      <div className="flex flex-wrap justify-end gap-2">
+                        {canSimulacoes && (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            disabled={busyAction !== null}
+                            onClick={() => void handleSaveCalculatorScenario()}
+                          >
+                            <Calculator size={13} />
+                            Salvar cenário no histórico
+                          </Button>
+                        )}
+                        {canWriteExc && !isTerminal && (
+                          <Button
+                            type="button"
+                            size="sm"
+                            disabled={busyAction !== null || Boolean(calcResult.erroCalculo)}
+                            onClick={() => void handleApplyCalculatorPrice()}
+                          >
+                            <CheckCircle2 size={13} />
+                            Aplicar preço na excursão
+                          </Button>
+                        )}
+                      </div>
                     </div>
 
                     {/* Simulações de ocupação */}
@@ -1692,15 +2564,13 @@ export function ExcursionDetailWorkspace({
                             placeholder="Qtd passageiros"
                             className="min-h-9 rounded-lg border border-white/10 bg-black/25 px-2.5 text-xs text-slate-100 tabular-nums"
                           />
-                          <input
-                            type="number"
-                            min={0}
-                            step="0.01"
+                          <CurrencyInput
+                            allowEmpty
                             required
                             value={simPreco}
-                            onChange={(e) => setSimPreco(e.target.value)}
+                            onRawStringChange={(s) => setSimPreco(s)}
                             placeholder="Preço/pessoa (R$)"
-                            className="min-h-9 rounded-lg border border-white/10 bg-black/25 px-2.5 text-xs text-slate-100 tabular-nums"
+                            className="min-h-9 rounded-lg border border-white/10 bg-black/25 px-2.5 text-xs text-slate-100"
                           />
                           <Button type="submit" size="sm" disabled={busyAction !== null}>
                             <Calculator size={13} />
@@ -1837,6 +2707,152 @@ export function ExcursionDetailWorkspace({
                   <Download size={14} />
                   Exportar CSV (ANTT)
                 </Button>
+              </div>
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
+
+      {/* Modal Gerador Editável de Mensagem WhatsApp */}
+      <Dialog open={wppOpen} onOpenChange={setWppOpen}>
+        <DialogContent className="max-w-2xl">
+          <DialogTitle>Gerador de Mensagem WhatsApp</DialogTitle>
+          <DialogDescription>
+            Texto gerado exclusivamente com os dados cadastrados desta excursão. Edite livremente antes de copiar ou enviar.
+          </DialogDescription>
+
+          {exc && detailData && (
+            <div className="space-y-3 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="inline-flex rounded-xl border border-white/10 bg-slate-900/70 p-1 gap-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setWppModo('GRUPO');
+                      setWppCopied(false);
+                      setWppText(
+                        buildExcursionWhatsAppMessage({
+                          excursao: exc,
+                          embarques: detailData.embarques,
+                          servicos: detailData.servicos,
+                          modo: 'GRUPO',
+                          vagasDisponiveis: detailData.ocupacao_live.vagas_disponiveis,
+                        })
+                      );
+                    }}
+                    className={`rounded-lg px-3 py-1.5 text-xs font-medium cursor-pointer transition ${
+                      wppModo === 'GRUPO'
+                        ? 'bg-sky-500/20 text-sky-200 border border-sky-400/30'
+                        : 'text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    Grupo / Divulgação
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setWppModo('INDIVIDUAL');
+                      setWppCopied(false);
+                      setWppText(
+                        buildExcursionWhatsAppMessage({
+                          excursao: exc,
+                          embarques: detailData.embarques,
+                          servicos: detailData.servicos,
+                          modo: 'INDIVIDUAL',
+                          vagasDisponiveis: detailData.ocupacao_live.vagas_disponiveis,
+                        })
+                      );
+                    }}
+                    className={`rounded-lg px-3 py-1.5 text-xs font-medium cursor-pointer transition ${
+                      wppModo === 'INDIVIDUAL'
+                        ? 'bg-sky-500/20 text-sky-200 border border-sky-400/30'
+                        : 'text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    Atendimento individual
+                  </button>
+                </div>
+
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => {
+                    setWppCopied(false);
+                    setWppText(
+                      buildExcursionWhatsAppMessage({
+                        excursao: exc,
+                        embarques: detailData.embarques,
+                        servicos: detailData.servicos,
+                        modo: wppModo,
+                        vagasDisponiveis: detailData.ocupacao_live.vagas_disponiveis,
+                      })
+                    );
+                  }}
+                >
+                  <RotateCcw size={12} />
+                  Restaurar padrão
+                </Button>
+              </div>
+
+              <textarea
+                rows={13}
+                aria-label="Mensagem editável para WhatsApp"
+                value={wppText}
+                onChange={(e) => {
+                  setWppText(e.target.value);
+                  setWppCopied(false);
+                }}
+                className="w-full rounded-xl border border-white/10 bg-slate-950/80 p-3 text-xs leading-relaxed text-slate-100 focus:border-sky-400/50 focus:outline-none focus:ring-2 focus:ring-sky-400/30"
+              />
+
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
+                <span className="tabular-nums">{wppText.length} caracteres</span>
+                <div className="flex flex-wrap gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => setWppOpen(false)}
+                  >
+                    Fechar
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => {
+                      void navigator.clipboard
+                        .writeText(wppText)
+                        .then(() => {
+                          setWppCopied(true);
+                          setTimeout(() => setWppCopied(false), 2500);
+                        })
+                        .catch(() => {
+                          setActionError('Não foi possível copiar automaticamente; selecione o texto acima.');
+                        });
+                    }}
+                  >
+                    {wppCopied ? (
+                      <>
+                        <Check size={14} className="text-emerald-400" />
+                        Copiado!
+                      </>
+                    ) : (
+                      <>
+                        <Copy size={14} />
+                        Copiar mensagem
+                      </>
+                    )}
+                  </Button>
+                  <a
+                    href={buildWhatsAppShareUrl(wppText)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-medium text-white hover:bg-emerald-500 transition-colors"
+                  >
+                    <ExternalLink size={14} />
+                    Abrir no WhatsApp
+                  </a>
+                </div>
               </div>
             </div>
           )}

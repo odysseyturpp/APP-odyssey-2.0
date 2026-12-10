@@ -1,7 +1,7 @@
 # Especificação de Segurança Firestore — Odyssey Tur
 
 ## 1. Invariantes de Segurança e Integridade
-1. **Master Gate (Zero-Trust & E-mail Verificado)**: Nenhum documento em nenhuma coleção pode ser lido ou gravado sem `request.auth != null`, `request.auth.token.email_verified == true` e vínculo ativo na allowlist (`auth_uid_index/{uid}` → `usuarios/{id_usuario}.ativo == true`), com bootstrap restrito exclusivamente ao e-mail verificado do proprietário master (`vinyalonso3@gmail.com`).
+1. **Master Gate (Zero-Trust & E-mail Verificado)**: Nenhum documento em nenhuma coleção pode ser lido ou gravado sem `request.auth != null`, `request.auth.token.email_verified == true` e vínculo ativo na allowlist (`auth_uid_index/{uid}` → `usuarios/{id_usuario}.ativo == true`), com bootstrap restrito exclusivamente ao e-mail verificado do proprietário master (`odysseyturpp@gmail.com`).
 2. **Isolamento Financeiro Estrito**: Coleções financeiras (`pagamentos`, `parcelas`, `alocacoes_pagamento`, `estornos_pagamentos`, `despesas`, `pagamentos_despesas`, `custos`, `receitas`, `fluxo_caixa`, `lancamentos_financeiros`, `simulacoes_ocupacao`) negam leitura e escrita a perfis sem permissão financeira (`OPERACIONAL` e `CONSULTA`).
 3. **Isolamento LGPD de PII Sensível**: Números completos de CPF/RG, observações médicas/sensíveis restritas e dados bancários/PIX residem em coleções isoladas (`clientes_sensivel`, `passageiros_sensivel`, `fornecedores_sensivel`) bloqueadas para perfis de baixa autorização (`CONSULTA`).
 4. **Centavos Inteiros**: Todos os valores monetários armazenados em campos `*_centavos` exigem tipo `int` (sem frações flutuantes) e restrição `>= 0` (exceto lucro/saldo projetado que aceita inteiros negativos).
@@ -12,7 +12,7 @@
 
 ## 2. "Dirty Dozen" — 12 Payloads Maliciosos que Devem Retornar `PERMISSION_DENIED`
 1. **Unauthenticated Read/Write**: Leitura ou escrita em `/excursoes/exc_1` com `request.auth == null`.
-2. **Unverified Email Admin Spoof**: Leitura/escrita com `email: "vinyalonso3@gmail.com"` e `email_verified: false`.
+2. **Unverified Email Admin Spoof**: Leitura/escrita com `email: "odysseyturpp@gmail.com"` e `email_verified: false`.
 3. **Self-Privilege Escalation (`usuarios`)**: Usuário `OPERACIONAL` tentando atualizar seu próprio documento `/usuarios/{id}` alterando `perfil: "ADMINISTRADOR"` ou `permissoes_extras: ["*"]`.
 4. **Cross-Email Allowlist Hijack (`auth_uid_index`)**: Usuário autenticado tentando criar `/auth_uid_index/{uid}` apontando para `id_usuario` pertencente a outro e-mail.
 5. **Financial Data Access by `OPERACIONAL`**: Usuário `OPERACIONAL` tentando listar ou ler `/pagamentos` ou `/despesas`.

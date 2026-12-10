@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowDown,
   ArrowLeft,
+  ArrowUp,
   Ban,
   Bus,
   CalendarDays,
@@ -18,12 +20,14 @@ import {
   RefreshCw,
   Search,
   Ticket,
+  Trash2,
   Users,
 } from 'lucide-react';
 import {
   buildAtualizarExcursaoPayload,
   buildCriarExcursaoPayload,
   calculateAvailableSpots,
+  calcularDuracaoDiasNoites,
   createDefaultExcursionFormState,
   EXCURSAO_STATUS_LABELS,
   formatCurrencyBrl,
@@ -46,6 +50,7 @@ import {
   type OdysseyClient,
 } from '../../services/odysseyClient';
 import { mapExcursaoRegistroToCalendarEvent } from '../../lib/odyssey/excursions';
+import { formatPerfil } from '../../lib/odyssey/users';
 import type {
   AuthUsuario,
   ExcursaoDetalheResponse,
@@ -56,6 +61,8 @@ import type {
   VeiculoRegistro,
 } from '../../types/odyssey';
 import { Button } from '../ui/button';
+import { CityAutocomplete } from '../ui/city-autocomplete';
+import { CurrencyInput } from '../ui/currency-input';
 import {
   Dialog,
   DialogContent,
@@ -755,7 +762,7 @@ export function ExcursionsModule({
         <div>
           <div className="eyebrow">
             <Bus size={14} />
-            OPERAÇÃO INTEGRADA AO GOOGLE SHEETS
+            OPERAÇÃO INTEGRADA AO CLOUD FIRESTORE
           </div>
           <h1>Excursões</h1>
           <p>
@@ -837,7 +844,7 @@ export function ExcursionsModule({
             Perfil operacional
             <CheckCircle2 strokeWidth={1.7} />
           </div>
-          <div className="metric-value text-[15px]">{user.perfil}</div>
+          <div className="metric-value metric-text">{formatPerfil(user.perfil)}</div>
           <div className="metric-caption">
             {canWrite ? 'Edição habilitada' : 'Somente leitura'}
           </div>
@@ -847,8 +854,8 @@ export function ExcursionsModule({
             Origem dos dados
             <RefreshCw strokeWidth={1.7} />
           </div>
-          <div className="metric-value text-[15px]">Firestore</div>
-          <div className="metric-caption">Cloud Firestore em tempo real</div>
+          <div className="metric-value metric-text">Cloud Firestore</div>
+          <div className="metric-caption">Sincronização em tempo real</div>
         </div>
       </section>
 
@@ -1426,196 +1433,397 @@ export function ExcursionsModule({
                 </div>
               )}
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div className="sm:col-span-2">
-                  <label
-                    htmlFor="exc-form-titulo"
-                    className="block text-xs font-medium text-slate-200 mb-1.5"
-                  >
-                    Nome da excursão *
-                  </label>
-                  <input
-                    id="exc-form-titulo"
-                    type="text"
-                    value={formState.titulo}
-                    onChange={(e) => updateFormField('titulo', e.target.value)}
-                    placeholder="Ex.: Aparecida do Norte — Feriado"
-                    className="w-full min-h-11 sm:min-h-9 rounded-xl border border-white/10 bg-black/25 px-3 text-sm sm:text-xs text-slate-100 placeholder:text-slate-500 focus:border-sky-400/50 focus:outline-none focus:ring-2 focus:ring-sky-400/30 transition-all duration-300"
-                  />
-                  {formErrors.titulo && (
-                    <p className="text-[11px] text-red-400 mt-1">
-                      {formErrors.titulo}
-                    </p>
-                  )}
+              <fieldset className="fieldset-card space-y-3">
+                <legend>Informações gerais e destino</legend>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div className="sm:col-span-2">
+                    <label
+                      htmlFor="exc-form-titulo"
+                      className="block text-xs font-medium text-slate-200 mb-1.5"
+                    >
+                      Nome da excursão *
+                    </label>
+                    <input
+                      id="exc-form-titulo"
+                      type="text"
+                      value={formState.titulo}
+                      onChange={(e) => updateFormField('titulo', e.target.value)}
+                      placeholder="Ex.: Aparecida do Norte — Feriado"
+                      className="w-full min-h-11 sm:min-h-9 rounded-xl border border-white/10 bg-black/25 px-3 text-sm sm:text-xs text-slate-100 placeholder:text-slate-500 focus:border-sky-400/50 focus:outline-none focus:ring-2 focus:ring-sky-400/30 transition-all duration-300"
+                    />
+                    {formErrors.titulo && (
+                      <p className="text-[11px] text-red-400 mt-1">
+                        {formErrors.titulo}
+                      </p>
+                    )}
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="exc-form-modalidade"
+                      className="block text-xs font-medium text-slate-200 mb-1.5"
+                    >
+                      Modalidade
+                    </label>
+                    <select
+                      id="exc-form-modalidade"
+                      value={formState.modalidade}
+                      onChange={(e) =>
+                        updateFormField('modalidade', e.target.value)
+                      }
+                      className="w-full min-h-11 sm:min-h-9 rounded-xl border border-white/10 bg-black/25 px-2.5 text-sm sm:text-xs text-slate-100 focus:border-sky-400/50 focus:outline-none focus:ring-2 focus:ring-sky-400/30 transition-all duration-300"
+                    >
+                      {Object.entries(MODALIDADE_LABELS).map(([k, lbl]) => (
+                        <option key={k} value={k}>
+                          {lbl}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
                 </div>
 
-                <div>
-                  <label
-                    htmlFor="exc-form-modalidade"
-                    className="block text-xs font-medium text-slate-200 mb-1.5"
-                  >
-                    Modalidade
-                  </label>
-                  <select
-                    id="exc-form-modalidade"
-                    value={formState.modalidade}
-                    onChange={(e) =>
-                      updateFormField('modalidade', e.target.value)
+                <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+                  <div className="sm:col-span-3">
+                    <label
+                      htmlFor="exc-form-destino"
+                      className="block text-xs font-medium text-slate-200 mb-1.5"
+                    >
+                      Destino *
+                    </label>
+                    <CityAutocomplete
+                      id="exc-form-destino"
+                      value={formState.destino}
+                      ufValue={formState.uf_destino}
+                      onChange={(val) => updateFormField('destino', val)}
+                      onSelectCity={(city) => {
+                        updateFormField('destino', city.nome);
+                        updateFormField('uf_destino', city.uf);
+                      }}
+                      placeholder="Ex.: Aparecida"
+                      className="w-full min-h-11 sm:min-h-9 rounded-xl border border-white/10 bg-black/25 px-3 text-sm sm:text-xs text-slate-100 placeholder:text-slate-500 focus:border-sky-400/50 focus:outline-none focus:ring-2 focus:ring-sky-400/30 transition-all duration-300"
+                    />
+                    {formErrors.destino && (
+                      <p className="text-[11px] text-red-400 mt-1">
+                        {formErrors.destino}
+                      </p>
+                    )}
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="exc-form-uf"
+                      className="block text-xs font-medium text-slate-200 mb-1.5"
+                    >
+                      UF
+                    </label>
+                    <input
+                      id="exc-form-uf"
+                      type="text"
+                      maxLength={2}
+                      value={formState.uf_destino}
+                      onChange={(e) =>
+                        updateFormField(
+                          'uf_destino',
+                          e.target.value.toUpperCase()
+                        )
+                      }
+                      placeholder="SP"
+                      className="w-full min-h-11 sm:min-h-9 rounded-xl border border-white/10 bg-black/25 px-3 text-sm sm:text-xs text-slate-100 placeholder:text-slate-500 uppercase focus:border-sky-400/50 focus:outline-none focus:ring-2 focus:ring-sky-400/30 transition-all duration-300"
+                    />
+                      {formErrors.uf_destino && (
+                        <p className="text-[11px] text-red-400 mt-1">
+                          {formErrors.uf_destino}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Cidades do roteiro (múltiplas paradas opcionais) */}
+                  <div className="rounded-xl border border-white/10 bg-black/20 p-3 space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <span className="text-xs font-medium text-slate-200 block">
+                          Cidades do roteiro (paradas opcionais)
+                        </span>
+                        <span className="text-[11px] text-slate-400">
+                          Opcional: adicione escalas intermediárias ou múltiplos destinos em ordem de visita.
+                        </span>
+                      </div>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() =>
+                          updateFormField('cidades_roteiro', [
+                            ...formState.cidades_roteiro,
+                            {
+                              cidade: '',
+                              uf: formState.uf_destino || '',
+                              ordem: formState.cidades_roteiro.length + 1,
+                              qtd_noites: 0,
+                              observacoes: '',
+                            },
+                          ])
+                        }
+                      >
+                        <Plus size={13} />
+                        Adicionar parada
+                      </Button>
+                    </div>
+
+                    {formState.cidades_roteiro.length > 0 && (
+                      <div className="space-y-2">
+                        {formState.cidades_roteiro.map((parada, idx) => (
+                          <div
+                            key={`parada-${idx}`}
+                            className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center rounded-lg border border-white/10 bg-slate-950/60 p-2"
+                          >
+                            <span className="sm:col-span-1 text-[11px] font-semibold text-sky-300 tabular-nums">
+                              #{idx + 1}
+                            </span>
+                            <div className="sm:col-span-4">
+                              <CityAutocomplete
+                                placeholder="Cidade *"
+                                value={parada.cidade}
+                                ufValue={parada.uf || ''}
+                                onChange={(val) => {
+                                  const next = formState.cidades_roteiro.map((it, i) =>
+                                    i === idx ? { ...it, cidade: val } : it
+                                  );
+                                  updateFormField('cidades_roteiro', next);
+                                }}
+                                onSelectCity={(city) => {
+                                  const next = formState.cidades_roteiro.map((it, i) =>
+                                    i === idx ? { ...it, cidade: city.nome, uf: city.uf } : it
+                                  );
+                                  updateFormField('cidades_roteiro', next);
+                                }}
+                                className="w-full min-h-9 rounded-lg border border-white/10 bg-black/30 px-2.5 text-xs text-slate-100"
+                              />
+                            </div>
+                            <input
+                              type="text"
+                              maxLength={2}
+                              placeholder="UF"
+                              value={parada.uf || ''}
+                              onChange={(e) => {
+                                const next = formState.cidades_roteiro.map((it, i) =>
+                                  i === idx
+                                    ? { ...it, uf: e.target.value.toUpperCase() }
+                                    : it
+                                );
+                                updateFormField('cidades_roteiro', next);
+                              }}
+                              className="sm:col-span-1 min-h-9 rounded-lg border border-white/10 bg-black/30 px-2 text-xs text-slate-100 uppercase"
+                            />
+                            <input
+                              type="number"
+                              min={0}
+                              placeholder="Noites"
+                              title="Quantidade de noites"
+                              value={parada.qtd_noites ?? 0}
+                              onChange={(e) => {
+                                const next = formState.cidades_roteiro.map((it, i) =>
+                                  i === idx
+                                    ? {
+                                        ...it,
+                                        qtd_noites: Math.max(0, Number(e.target.value || 0)),
+                                      }
+                                    : it
+                                );
+                                updateFormField('cidades_roteiro', next);
+                              }}
+                              className="sm:col-span-2 min-h-9 rounded-lg border border-white/10 bg-black/30 px-2 text-xs text-slate-100 tabular-nums"
+                            />
+                            <input
+                              type="text"
+                              placeholder="Observação"
+                              value={parada.observacoes || ''}
+                              onChange={(e) => {
+                                const next = formState.cidades_roteiro.map((it, i) =>
+                                  i === idx ? { ...it, observacoes: e.target.value } : it
+                                );
+                                updateFormField('cidades_roteiro', next);
+                              }}
+                              className="sm:col-span-2 min-h-9 rounded-lg border border-white/10 bg-black/30 px-2 text-xs text-slate-100"
+                            />
+                            <div className="sm:col-span-2 flex items-center justify-end gap-1">
+                              <Button
+                                type="button"
+                                size="icon"
+                                variant="ghost"
+                                disabled={idx === 0}
+                                aria-label="Mover parada para cima"
+                                onClick={() => {
+                                  const next = [...formState.cidades_roteiro];
+                                  [next[idx - 1], next[idx]] = [next[idx], next[idx - 1]];
+                                  updateFormField(
+                                    'cidades_roteiro',
+                                    next.map((it, i) => ({ ...it, ordem: i + 1 }))
+                                  );
+                                }}
+                              >
+                                <ArrowUp size={12} />
+                              </Button>
+                              <Button
+                                type="button"
+                                size="icon"
+                                variant="ghost"
+                                disabled={idx === formState.cidades_roteiro.length - 1}
+                                aria-label="Mover parada para baixo"
+                                onClick={() => {
+                                  const next = [...formState.cidades_roteiro];
+                                  [next[idx], next[idx + 1]] = [next[idx + 1], next[idx]];
+                                  updateFormField(
+                                    'cidades_roteiro',
+                                    next.map((it, i) => ({ ...it, ordem: i + 1 }))
+                                  );
+                                }}
+                              >
+                                <ArrowDown size={12} />
+                              </Button>
+                              <Button
+                                type="button"
+                                size="icon"
+                                variant="ghost"
+                                aria-label="Remover parada"
+                                onClick={() => {
+                                  const next = formState.cidades_roteiro
+                                    .filter((_, i) => i !== idx)
+                                    .map((it, i) => ({ ...it, ordem: i + 1 }));
+                                  updateFormField('cidades_roteiro', next);
+                                }}
+                              >
+                                <Trash2 size={12} className="text-red-400" />
+                              </Button>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </fieldset>
+
+                <fieldset className="fieldset-card">
+                  <legend>Datas e horários</legend>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                    <div>
+                      <label
+                        htmlFor="exc-form-data-saida"
+                        className="block text-xs font-medium text-slate-200 mb-1.5"
+                      >
+                        Data de saída *
+                      </label>
+                      <input
+                        id="exc-form-data-saida"
+                        type="date"
+                        value={formState.data_saida}
+                        onChange={(e) =>
+                          updateFormField('data_saida', e.target.value)
+                        }
+                        className="w-full min-h-11 sm:min-h-9 rounded-xl border border-white/10 bg-black/25 px-2.5 text-sm sm:text-xs text-slate-100 focus:border-sky-400/50 focus:outline-none focus:ring-2 focus:ring-sky-400/30 transition-all duration-300"
+                      />
+                      {formErrors.data_saida && (
+                        <p className="text-[11px] text-red-400 mt-1">
+                          {formErrors.data_saida}
+                        </p>
+                      )}
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor="exc-form-hora-saida"
+                        className="block text-xs font-medium text-slate-200 mb-1.5"
+                      >
+                        Hora saída
+                      </label>
+                      <input
+                        id="exc-form-hora-saida"
+                        type="time"
+                        value={formState.hora_saida}
+                        onChange={(e) =>
+                          updateFormField('hora_saida', e.target.value)
+                        }
+                        className="w-full min-h-11 sm:min-h-9 rounded-xl border border-white/10 bg-black/25 px-2.5 text-sm sm:text-xs text-slate-100 focus:border-sky-400/50 focus:outline-none focus:ring-2 focus:ring-sky-400/30 transition-all duration-300"
+                      />
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor="exc-form-data-retorno"
+                        className="block text-xs font-medium text-slate-200 mb-1.5"
+                      >
+                        Data de retorno *
+                      </label>
+                      <input
+                        id="exc-form-data-retorno"
+                        type="date"
+                        value={formState.data_retorno}
+                        onChange={(e) =>
+                          updateFormField('data_retorno', e.target.value)
+                        }
+                        className="w-full min-h-11 sm:min-h-9 rounded-xl border border-white/10 bg-black/25 px-2.5 text-sm sm:text-xs text-slate-100 focus:border-sky-400/50 focus:outline-none focus:ring-2 focus:ring-sky-400/30 transition-all duration-300"
+                      />
+                      {formErrors.data_retorno && (
+                        <p className="text-[11px] text-red-400 mt-1">
+                          {formErrors.data_retorno}
+                        </p>
+                      )}
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor="exc-form-hora-retorno"
+                        className="block text-xs font-medium text-slate-200 mb-1.5"
+                      >
+                        Hora retorno
+                      </label>
+                      <input
+                        id="exc-form-hora-retorno"
+                        type="time"
+                        value={formState.hora_retorno}
+                        onChange={(e) =>
+                          updateFormField('hora_retorno', e.target.value)
+                        }
+                        className="w-full min-h-11 sm:min-h-9 rounded-xl border border-white/10 bg-black/25 px-2.5 text-sm sm:text-xs text-slate-100 focus:border-sky-400/50 focus:outline-none focus:ring-2 focus:ring-sky-400/30 transition-all duration-300"
+                      />
+                      {formErrors.hora_retorno && (
+                        <p className="text-[11px] text-red-400 mt-1">
+                          {formErrors.hora_retorno}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                  {(() => {
+                    const dur = calcularDuracaoDiasNoites(
+                      formState.data_saida,
+                      formState.data_retorno
+                    );
+                    if (dur) {
+                      return (
+                        <p className="mt-2 text-xs text-sky-300 font-medium tabular-nums">
+                          Duração calculada: {dur.dias} {dur.dias === 1 ? 'dia' : 'dias'} / {dur.noites} {dur.noites === 1 ? 'noite' : 'noites'}
+                        </p>
+                      );
                     }
-                    className="w-full min-h-11 sm:min-h-9 rounded-xl border border-white/10 bg-black/25 px-2.5 text-sm sm:text-xs text-slate-100 focus:border-sky-400/50 focus:outline-none focus:ring-2 focus:ring-sky-400/30 transition-all duration-300"
-                  >
-                    {Object.entries(MODALIDADE_LABELS).map(([k, lbl]) => (
-                      <option key={k} value={k}>
-                        {lbl}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
-                <div className="sm:col-span-3">
-                  <label
-                    htmlFor="exc-form-destino"
-                    className="block text-xs font-medium text-slate-200 mb-1.5"
-                  >
-                    Destino *
-                  </label>
-                  <input
-                    id="exc-form-destino"
-                    type="text"
-                    value={formState.destino}
-                    onChange={(e) => updateFormField('destino', e.target.value)}
-                    placeholder="Ex.: Aparecida"
-                    className="w-full min-h-11 sm:min-h-9 rounded-xl border border-white/10 bg-black/25 px-3 text-sm sm:text-xs text-slate-100 placeholder:text-slate-500 focus:border-sky-400/50 focus:outline-none focus:ring-2 focus:ring-sky-400/30 transition-all duration-300"
-                  />
-                  {formErrors.destino && (
-                    <p className="text-[11px] text-red-400 mt-1">
-                      {formErrors.destino}
-                    </p>
-                  )}
-                </div>
-
-                <div>
-                  <label
-                    htmlFor="exc-form-uf"
-                    className="block text-xs font-medium text-slate-200 mb-1.5"
-                  >
-                    UF
-                  </label>
-                  <input
-                    id="exc-form-uf"
-                    type="text"
-                    maxLength={2}
-                    value={formState.uf_destino}
-                    onChange={(e) =>
-                      updateFormField(
-                        'uf_destino',
-                        e.target.value.toUpperCase()
-                      )
+                    if (
+                      formState.data_saida &&
+                      formState.data_retorno &&
+                      formState.data_retorno < formState.data_saida
+                    ) {
+                      return (
+                        <p className="mt-2 text-xs text-amber-300">
+                          Ajuste a data de retorno para ser igual ou posterior à data de saída.
+                        </p>
+                      );
                     }
-                    placeholder="SP"
-                    className="w-full min-h-11 sm:min-h-9 rounded-xl border border-white/10 bg-black/25 px-3 text-sm sm:text-xs text-slate-100 placeholder:text-slate-500 uppercase focus:border-sky-400/50 focus:outline-none focus:ring-2 focus:ring-sky-400/30 transition-all duration-300"
-                  />
-                  {formErrors.uf_destino && (
-                    <p className="text-[11px] text-red-400 mt-1">
-                      {formErrors.uf_destino}
-                    </p>
-                  )}
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                <div>
-                  <label
-                    htmlFor="exc-form-data-saida"
-                    className="block text-xs font-medium text-slate-200 mb-1.5"
-                  >
-                    Data de saída *
-                  </label>
-                  <input
-                    id="exc-form-data-saida"
-                    type="date"
-                    value={formState.data_saida}
-                    onChange={(e) =>
-                      updateFormField('data_saida', e.target.value)
-                    }
-                    className="w-full min-h-11 sm:min-h-9 rounded-xl border border-white/10 bg-black/25 px-2.5 text-sm sm:text-xs text-slate-100 focus:border-sky-400/50 focus:outline-none focus:ring-2 focus:ring-sky-400/30 transition-all duration-300"
-                  />
-                  {formErrors.data_saida && (
-                    <p className="text-[11px] text-red-400 mt-1">
-                      {formErrors.data_saida}
-                    </p>
-                  )}
-                </div>
-
-                <div>
-                  <label
-                    htmlFor="exc-form-hora-saida"
-                    className="block text-xs font-medium text-slate-200 mb-1.5"
-                  >
-                    Hora saída
-                  </label>
-                  <input
-                    id="exc-form-hora-saida"
-                    type="time"
-                    value={formState.hora_saida}
-                    onChange={(e) =>
-                      updateFormField('hora_saida', e.target.value)
-                    }
-                    className="w-full min-h-11 sm:min-h-9 rounded-xl border border-white/10 bg-black/25 px-2.5 text-sm sm:text-xs text-slate-100 focus:border-sky-400/50 focus:outline-none focus:ring-2 focus:ring-sky-400/30 transition-all duration-300"
-                  />
-                </div>
-
-                <div>
-                  <label
-                    htmlFor="exc-form-data-retorno"
-                    className="block text-xs font-medium text-slate-200 mb-1.5"
-                  >
-                    Data de retorno *
-                  </label>
-                  <input
-                    id="exc-form-data-retorno"
-                    type="date"
-                    value={formState.data_retorno}
-                    onChange={(e) =>
-                      updateFormField('data_retorno', e.target.value)
-                    }
-                    className="w-full min-h-11 sm:min-h-9 rounded-xl border border-white/10 bg-black/25 px-2.5 text-sm sm:text-xs text-slate-100 focus:border-sky-400/50 focus:outline-none focus:ring-2 focus:ring-sky-400/30 transition-all duration-300"
-                  />
-                  {formErrors.data_retorno && (
-                    <p className="text-[11px] text-red-400 mt-1">
-                      {formErrors.data_retorno}
-                    </p>
-                  )}
-                </div>
-
-                <div>
-                  <label
-                    htmlFor="exc-form-hora-retorno"
-                    className="block text-xs font-medium text-slate-200 mb-1.5"
-                  >
-                    Hora retorno
-                  </label>
-                  <input
-                    id="exc-form-hora-retorno"
-                    type="time"
-                    value={formState.hora_retorno}
-                    onChange={(e) =>
-                      updateFormField('hora_retorno', e.target.value)
-                    }
-                    className="w-full min-h-11 sm:min-h-9 rounded-xl border border-white/10 bg-black/25 px-2.5 text-sm sm:text-xs text-slate-100 focus:border-sky-400/50 focus:outline-none focus:ring-2 focus:ring-sky-400/30 transition-all duration-300"
-                  />
-                  {formErrors.hora_retorno && (
-                    <p className="text-[11px] text-red-400 mt-1">
-                      {formErrors.hora_retorno}
-                    </p>
-                  )}
-                </div>
-              </div>
+                    return null;
+                  })()}
+                </fieldset>
 
               {/* Veículo + Capacidade */}
-              <div className="rounded-xl border border-white/10 bg-white/[0.04] p-3 space-y-3">
+              <fieldset className="fieldset-card space-y-3">
+                <legend>Veículo e lotação *</legend>
                 <div className="flex items-center justify-between gap-2">
                   <label
                     htmlFor="exc-form-veiculo"
@@ -1803,10 +2011,11 @@ export function ExcursionsModule({
                     )}
                   </div>
                 </div>
-              </div>
+              </fieldset>
 
               {/* Local de embarque */}
-              <div className="rounded-xl border border-white/10 bg-white/[0.04] p-3 space-y-3">
+              <fieldset className="fieldset-card space-y-3">
+                <legend>Local de embarque principal</legend>
                 <div className="flex items-center justify-between gap-2">
                   <label
                     htmlFor="exc-form-embarque"
@@ -1853,17 +2062,24 @@ export function ExcursionsModule({
                         }
                         className="sm:col-span-2 min-h-10 sm:min-h-8 rounded-lg border border-white/10 bg-black/25 px-2.5 text-xs text-slate-100 placeholder:text-slate-500 focus:border-sky-400/50 focus:outline-none focus:ring-2 focus:ring-sky-400/30 transition-all duration-300"
                       />
-                      <input
-                        type="text"
+                      <CityAutocomplete
                         placeholder="Cidade *"
                         value={quickBoarding.cidade}
-                        onChange={(e) =>
+                        ufValue={quickBoarding.uf}
+                        onChange={(val) =>
                           setQuickBoarding((q) => ({
                             ...q,
-                            cidade: e.target.value,
+                            cidade: val,
                           }))
                         }
-                        className="min-h-10 sm:min-h-8 rounded-lg border border-white/10 bg-black/25 px-2.5 text-xs text-slate-100 placeholder:text-slate-500 focus:border-sky-400/50 focus:outline-none focus:ring-2 focus:ring-sky-400/30 transition-all duration-300"
+                        onSelectCity={(city) =>
+                          setQuickBoarding((q) => ({
+                            ...q,
+                            cidade: city.nome,
+                            uf: city.uf,
+                          }))
+                        }
+                        className="w-full min-h-10 sm:min-h-8 rounded-lg border border-white/10 bg-black/25 px-2.5 text-xs text-slate-100 placeholder:text-slate-500 focus:border-sky-400/50 focus:outline-none focus:ring-2 focus:ring-sky-400/30 transition-all duration-300"
                       />
                       <input
                         type="text"
@@ -1949,35 +2165,35 @@ export function ExcursionsModule({
                     />
                   </div>
                 </div>
-              </div>
+              </fieldset>
 
               {/* Valores e status */}
-              <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
-                <div>
-                  <label
-                    htmlFor="exc-form-preco"
-                    className="block text-xs font-medium text-slate-200 mb-1.5"
-                  >
-                    Valor por pessoa (R$) *
-                  </label>
-                  <input
-                    id="exc-form-preco"
-                    type="number"
-                    min={0}
-                    step="0.01"
-                    value={formState.preco_venda_padrao}
-                    onChange={(e) =>
-                      updateFormField('preco_venda_padrao', e.target.value)
-                    }
-                    placeholder="350.00"
-                    className="w-full min-h-11 sm:min-h-9 rounded-xl border border-white/10 bg-black/25 px-2.5 text-sm sm:text-xs text-slate-100 placeholder:text-slate-500 tabular-nums focus:border-sky-400/50 focus:outline-none focus:ring-2 focus:ring-sky-400/30 transition-all duration-300"
-                  />
-                  {formErrors.preco_venda_padrao && (
-                    <p className="text-[11px] text-red-400 mt-1">
-                      {formErrors.preco_venda_padrao}
-                    </p>
-                  )}
-                </div>
+              <fieldset className="fieldset-card">
+                <legend>Valores e regras</legend>
+                <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+                  <div>
+                    <label
+                      htmlFor="exc-form-preco"
+                      className="block text-xs font-medium text-slate-200 mb-1.5"
+                    >
+                      Valor por pessoa (R$) *
+                    </label>
+                    <CurrencyInput
+                      id="exc-form-preco"
+                      allowEmpty
+                      value={formState.preco_venda_padrao}
+                      onRawStringChange={(raw) =>
+                        updateFormField('preco_venda_padrao', raw)
+                      }
+                      placeholder="R$ 0,00"
+                      className="w-full min-h-11 sm:min-h-9 rounded-xl border border-white/10 bg-black/25 px-2.5 text-sm sm:text-xs text-slate-100 placeholder:text-slate-500 focus:border-sky-400/50 focus:outline-none focus:ring-2 focus:ring-sky-400/30 transition-all duration-300"
+                    />
+                    {formErrors.preco_venda_padrao && (
+                      <p className="text-[11px] text-red-400 mt-1">
+                        {formErrors.preco_venda_padrao}
+                      </p>
+                    )}
+                  </div>
 
                 <div>
                   <label
@@ -2060,102 +2276,106 @@ export function ExcursionsModule({
                     )}
                   </select>
                 </div>
-              </div>
+                </div>
+              </fieldset>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <fieldset className="fieldset-card space-y-3">
+                <legend>Hospedagem, equipe e observações</legend>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label
+                      htmlFor="exc-form-motorista"
+                      className="block text-xs font-medium text-slate-200 mb-1.5"
+                    >
+                      Motorista responsável
+                    </label>
+                    <input
+                      id="exc-form-motorista"
+                      type="text"
+                      value={formState.equipe_motorista_responsavel}
+                      onChange={(e) =>
+                        updateFormField(
+                          'equipe_motorista_responsavel',
+                          e.target.value
+                        )
+                      }
+                      placeholder="Nome do motorista (opcional)"
+                      className="w-full min-h-11 sm:min-h-9 rounded-xl border border-white/10 bg-black/25 px-3 text-sm sm:text-xs text-slate-100 placeholder:text-slate-500 focus:border-sky-400/50 focus:outline-none focus:ring-2 focus:ring-sky-400/30 transition-all duration-300"
+                    />
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="exc-form-hospedagem"
+                      className="block text-xs font-medium text-slate-200 mb-1.5"
+                    >
+                      Regime de hospedagem
+                    </label>
+                    <select
+                      id="exc-form-hospedagem"
+                      value={formState.regime_hospedagem_padrao}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        updateFormField('regime_hospedagem_padrao', val);
+                        updateFormField(
+                          'inclui_hospedagem_passageiros',
+                          val !== 'NAO_APLICA'
+                        );
+                      }}
+                      className="w-full min-h-11 sm:min-h-9 rounded-xl border border-white/10 bg-black/25 px-2.5 text-sm sm:text-xs text-slate-100 focus:border-sky-400/50 focus:outline-none focus:ring-2 focus:ring-sky-400/30 transition-all duration-300"
+                    >
+                      {Object.entries(REGIME_HOSPEDAGEM_LABELS).map(([k, lbl]) => (
+                        <option key={k} value={k}>
+                          {lbl}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
                 <div>
                   <label
-                    htmlFor="exc-form-motorista"
+                    htmlFor="exc-form-descricao"
                     className="block text-xs font-medium text-slate-200 mb-1.5"
                   >
-                    Motorista responsável
+                    Descrição, regras e observações
                   </label>
-                  <input
-                    id="exc-form-motorista"
-                    type="text"
-                    value={formState.equipe_motorista_responsavel}
+                  <textarea
+                    id="exc-form-descricao"
+                    rows={3}
+                    value={formState.observacoes_regras_especificas}
                     onChange={(e) =>
                       updateFormField(
-                        'equipe_motorista_responsavel',
+                        'observacoes_regras_especificas',
                         e.target.value
                       )
                     }
-                    placeholder="Nome do motorista (opcional)"
-                    className="w-full min-h-11 sm:min-h-9 rounded-xl border border-white/10 bg-black/25 px-3 text-sm sm:text-xs text-slate-100 placeholder:text-slate-500 focus:border-sky-400/50 focus:outline-none focus:ring-2 focus:ring-sky-400/30 transition-all duration-300"
+                    placeholder="Inclui transporte ida e volta, regras de embarque, tolerância, documentos..."
+                    className="w-full rounded-xl border border-white/10 bg-black/25 p-2.5 text-sm sm:text-xs text-slate-100 placeholder:text-slate-500 focus:border-sky-400/50 focus:outline-none focus:ring-2 focus:ring-sky-400/30 transition-all duration-300"
                   />
                 </div>
 
-                <div>
-                  <label
-                    htmlFor="exc-form-hospedagem"
-                    className="block text-xs font-medium text-slate-200 mb-1.5"
-                  >
-                    Regime de hospedagem
-                  </label>
-                  <select
-                    id="exc-form-hospedagem"
-                    value={formState.regime_hospedagem_padrao}
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      updateFormField('regime_hospedagem_padrao', val);
-                      updateFormField(
-                        'inclui_hospedagem_passageiros',
-                        val !== 'NAO_APLICA'
-                      );
-                    }}
-                    className="w-full min-h-11 sm:min-h-9 rounded-xl border border-white/10 bg-black/25 px-2.5 text-sm sm:text-xs text-slate-100 focus:border-sky-400/50 focus:outline-none focus:ring-2 focus:ring-sky-400/30 transition-all duration-300"
-                  >
-                    {Object.entries(REGIME_HOSPEDAGEM_LABELS).map(([k, lbl]) => (
-                      <option key={k} value={k}>
-                        {lbl}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-
-              <div>
-                <label
-                  htmlFor="exc-form-descricao"
-                  className="block text-xs font-medium text-slate-200 mb-1.5"
-                >
-                  Descrição, regras e observações
-                </label>
-                <textarea
-                  id="exc-form-descricao"
-                  rows={3}
-                  value={formState.observacoes_regras_especificas}
-                  onChange={(e) =>
-                    updateFormField(
-                      'observacoes_regras_especificas',
-                      e.target.value
-                    )
-                  }
-                  placeholder="Inclui transporte ida e volta, regras de embarque, tolerância, documentos..."
-                  className="w-full rounded-xl border border-white/10 bg-black/25 p-2.5 text-sm sm:text-xs text-slate-100 placeholder:text-slate-500 focus:border-sky-400/50 focus:outline-none focus:ring-2 focus:ring-sky-400/30 transition-all duration-300"
-                />
-              </div>
-
-              {editingDetail && (
-                <div>
-                  <label
-                    htmlFor="exc-form-motivo"
-                    className="block text-xs font-medium text-slate-200 mb-1.5"
-                  >
-                    Motivo da alteração (opcional para auditoria)
-                  </label>
-                  <input
-                    id="exc-form-motivo"
-                    type="text"
-                    value={formState.motivo_edicao}
-                    onChange={(e) =>
-                      updateFormField('motivo_edicao', e.target.value)
-                    }
-                    placeholder="Ex.: Ajuste de tarifa ou atualização de embarque"
-                    className="w-full min-h-11 sm:min-h-9 rounded-xl border border-white/10 bg-black/25 px-3 text-sm sm:text-xs text-slate-100 placeholder:text-slate-500 focus:border-sky-400/50 focus:outline-none focus:ring-2 focus:ring-sky-400/30 transition-all duration-300"
-                  />
-                </div>
-              )}
+                {editingDetail && (
+                  <div>
+                    <label
+                      htmlFor="exc-form-motivo"
+                      className="block text-xs font-medium text-slate-200 mb-1.5"
+                    >
+                      Motivo da alteração (opcional para auditoria)
+                    </label>
+                    <input
+                      id="exc-form-motivo"
+                      type="text"
+                      value={formState.motivo_edicao}
+                      onChange={(e) =>
+                        updateFormField('motivo_edicao', e.target.value)
+                      }
+                      placeholder="Ex.: Ajuste de tarifa ou atualização de embarque"
+                      className="w-full min-h-11 sm:min-h-9 rounded-xl border border-white/10 bg-black/25 px-3 text-sm sm:text-xs text-slate-100 placeholder:text-slate-500 focus:border-sky-400/50 focus:outline-none focus:ring-2 focus:ring-sky-400/30 transition-all duration-300"
+                    />
+                  </div>
+                )}
+              </fieldset>
 
               <div className="form-footer">
                 <Button

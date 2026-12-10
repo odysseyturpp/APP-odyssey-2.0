@@ -1570,11 +1570,15 @@ export async function obterVisaoGeralFinanceiro(
     (avRecebidoCent + avAReceberCent - avPagoCent - avAPagarCent);
 
   const parcelasAbertas = parcelas
-    .filter(
-      (p) =>
-        p.tipo_origem === 'RESERVA' &&
-        !['PAGA', 'CANCELADA'].includes(p.status_parcela)
-    )
+    .filter((p) => {
+      if (p.tipo_origem !== 'RESERVA') return false;
+      if (['PAGA', 'CANCELADA'].includes(p.status_parcela)) return false;
+      const res = resMap.get(p.id_origem);
+      if (res && ['CANCELADA', 'EXPIRADA', 'NO_SHOW'].includes(res.status_reserva)) {
+        return false;
+      }
+      return true;
+    })
     .map((p) => {
       const res = resMap.get(p.id_origem);
       const exc = res ? excMap.get(res.id_excursao) : undefined;

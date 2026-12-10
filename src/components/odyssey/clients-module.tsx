@@ -28,6 +28,7 @@ import type {
   SalvarPassageiroPayload,
 } from '../../types/odyssey';
 import { Button } from '../ui/button';
+import { CityAutocomplete } from '../ui/city-autocomplete';
 import {
   Dialog,
   DialogContent,
@@ -572,10 +573,15 @@ export function ClientsModule({
               </label>
               <label className="space-y-1 text-xs text-slate-300">
                 <span>Cidade / UF</span>
-                <input
+                <CityAutocomplete
+                  valueFormat="city_uf"
+                  placeholder="Ex.: Presidente Prudente/SP"
                   className="w-full rounded-lg border border-white/10 bg-slate-900 px-3 py-2 text-xs text-slate-100"
                   value={clientForm.cidade_uf || ''}
-                  onChange={(e) => setClientForm({ ...clientForm, cidade_uf: e.target.value })}
+                  onChange={(val) => setClientForm({ ...clientForm, cidade_uf: val })}
+                  onSelectCity={(city) =>
+                    setClientForm({ ...clientForm, cidade_uf: `${city.nome}/${city.uf}` })
+                  }
                 />
               </label>
               <label className="space-y-1 text-xs text-slate-300">

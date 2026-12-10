@@ -11,17 +11,23 @@ import {
   RefreshCw,
   Search,
   Tags,
+  Trash2,
 } from 'lucide-react';
 import { moneyExact } from '../../lib/odyssey/data';
 import { odysseyClient, hasPermission } from '../../services/odysseyClient';
 import type {
   AuthUsuario,
+  ExcluirProdutoResult,
   FornecedorRegistro,
+  PasseioCatalogoRegistro,
+  PasseioInclusoRef,
   ProdutoPacoteRegistro,
   SalvarProdutoFornecedorTarifaPayload,
   SalvarProdutoPayload,
 } from '../../types/odyssey';
 import { Button } from '../ui/button';
+import { CityAutocomplete } from '../ui/city-autocomplete';
+import { CurrencyInput } from '../ui/currency-input';
 import {
   Dialog,
   DialogContent,
@@ -50,6 +56,7 @@ const DEFAULT_PROD: SalvarProdutoPayload = {
   preco_referencia_venda: 0,
   custo_referencia_fornecedor: 0,
   id_fornecedor_principal: '',
+  passeios_inclusos: [],
   status: 'ATIVO',
 };
 
@@ -59,6 +66,7 @@ export function ProductsModule({ user, onBackToDashboard }: ProductsModuleProps)
 
   const [produtos, setProdutos] = useState<ProdutoPacoteRegistro[]>([]);
   const [fornecedores, setFornecedores] = useState<FornecedorRegistro[]>([]);
+  const [passeiosCatalogo, setPasseiosCatalogo] = useState<PasseioCatalogoRegistro[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
@@ -82,18 +90,31 @@ export function ProductsModule({ user, onBackToDashboard }: ProductsModuleProps)
     eh_principal: false,
   });
 
+  // Modal Exclusão Segura de Pacote
+  const [deleteTargetProd, setDeleteTargetProd] = useState<ProdutoPacoteRegistro | null>(null);
+  const [deleteConfirmTitle, setDeleteConfirmTitle] = useState('');
+  const [deletingProd, setDeletingProd] = useState(false);
+  const [deleteErr, setDeleteErr] = useState<string | null>(null);
+  const [deleteBlockInfo, setDeleteBlockInfo] = useState<ExcluirProdutoResult | null>(null);
+
   const loadData = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      const [prods, forns] = await Promise.all([
+      const [prods, forns, passeios] = await Promise.all([
         odysseyClient.listarProdutos(),
         hasPermission(user, 'cadastros:ler')
           ? odysseyClient.listarFornecedores()
           : Promise.resolve([]),
+        hasPermission(user, 'produtos:ler') || hasPermission(user, 'excursoes:ler')
+          ? odysseyClient.listarPasseios().catch(() => [])
+          : Promise.resolve([]),
       ]);
       setProdutos(Array.isArray(prods) ? prods : []);
       setFornecedores(Array.isArray(forns) ? forns : []);
+      setPasseiosCatalogo(
+        Array.isArray(passeios) ? passeios.filter((p) => p.status === 'ATIVO') : []
+      );
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Erro ao carregar catálogo de produtos.');
     } finally {
@@ -170,6 +191,70 @@ export function ProductsModule({ user, onBackToDashboard }: ProductsModuleProps)
       setTimeout(() => setCopiedId(null), 2000);
     } catch {
       setFeedback('Copie manualmente o texto dentro do cadastro do produto.');
+    }
+  };
+
+  const handleConfirmSafeDelete = async () => {
+    if (!deleteTargetProd || !canWrite) return;
+    if (deleteConfirmTitle.trim() !== deleteTargetProd.titulo.trim()) {
+      setDeleteErr('Digite exatamente o nome do pacote para confirmar a exclusão.');
+      return;
+    }
+    setDeletingProd(true);
+    setDeleteErr(null);
+    setDeleteBlockInfo(null);
+    try {
+      const res = await odysseyClient.excluirProdutoSeguro(deleteTargetProd.id);
+      if (res.excluido) {
+        setDeleteTargetProd(null);
+        setDeleteConfirmTitle('');
+        setFeedback(`Pacote "${deleteTargetProd.titulo}" excluído definitivamente.`);
+        await loadData();
+      } else {
+        setDeleteBlockInfo(res);
+      }
+    } catch (err) {
+      setDeleteErr(err instanceof Error ? err.message : 'Não foi possível excluir o pacote.');
+    } finally {
+      setDeletingProd(false);
+    }
+  };
+
+  const handleInactivateBlockedProd = async () => {
+    if (!deleteTargetProd || !canWrite) return;
+    setDeletingProd(true);
+    setDeleteErr(null);
+    try {
+      await odysseyClient.salvarProduto({
+        id: deleteTargetProd.id,
+        codigo_produto: deleteTargetProd.codigo_produto,
+        titulo: deleteTargetProd.titulo,
+        categoria: deleteTargetProd.categoria,
+        destino: deleteTargetProd.destino,
+        uf_destino: deleteTargetProd.uf_destino || '',
+        pais_destino: deleteTargetProd.pais_destino || 'Brasil',
+        duracao_dias: deleteTargetProd.duracao_dias,
+        duracao_noites: deleteTargetProd.duracao_noites,
+        regime_hospedagem: deleteTargetProd.regime_hospedagem || 'SOMENTE_CAFE',
+        descricao_resumida: deleteTargetProd.descricao_resumida || '',
+        inclusos_texto: deleteTargetProd.inclusos_texto || '',
+        nao_inclusos_texto: deleteTargetProd.nao_inclusos_texto || '',
+        texto_divulgacao_whatsapp: deleteTargetProd.texto_divulgacao_whatsapp || '',
+        preco_referencia_venda: deleteTargetProd.preco_referencia_venda,
+        custo_referencia_fornecedor: deleteTargetProd.custo_referencia_fornecedor,
+        id_fornecedor_principal: deleteTargetProd.id_fornecedor_principal || '',
+        passeios_inclusos: deleteTargetProd.passeios_inclusos || [],
+        status: 'INATIVO',
+      });
+      setDeleteTargetProd(null);
+      setDeleteBlockInfo(null);
+      setDeleteConfirmTitle('');
+      setFeedback(`Pacote "${deleteTargetProd.titulo}" inativado com histórico preservado.`);
+      await loadData();
+    } catch (err) {
+      setDeleteErr(err instanceof Error ? err.message : 'Erro ao inativar pacote.');
+    } finally {
+      setDeletingProd(false);
     }
   };
 
@@ -264,6 +349,18 @@ export function ProductsModule({ user, onBackToDashboard }: ProductsModuleProps)
                       Operadora principal: {p.fornecedor_principal_nome}
                     </p>
                   )}
+                  {p.passeios_inclusos && p.passeios_inclusos.length > 0 && (
+                    <div className="flex flex-wrap gap-1 pt-1">
+                      {p.passeios_inclusos.map((ps) => (
+                        <span
+                          key={ps.id}
+                          className="rounded border border-sky-400/25 bg-sky-500/10 px-1.5 py-0.5 text-[10px] text-sky-200"
+                        >
+                          {ps.titulo}
+                        </span>
+                      ))}
+                    </div>
+                  )}
                 </div>
 
                 <div className={`rounded-lg bg-slate-950/50 border border-white/5 p-2.5 grid ${canViewFin ? 'grid-cols-3' : 'grid-cols-1'} gap-2 text-[11px]`}>
@@ -284,7 +381,7 @@ export function ProductsModule({ user, onBackToDashboard }: ProductsModuleProps)
                       <div>
                         <span className="text-slate-400 block">Margem</span>
                         <strong className="tabular-nums text-emerald-300">
-                          {Math.round(Number(p.margem_referencia_percentual || 0) * 100)}%
+                          {Math.round(Number(p.margem_referencia_percentual || 0))}%
                         </strong>
                       </div>
                     </>
@@ -324,37 +421,55 @@ export function ProductsModule({ user, onBackToDashboard }: ProductsModuleProps)
                       {copiedId === p.id ? <Check size={12} className="text-emerald-400" /> : <Copy size={12} />}
                     </Button>
                     {canWrite && (
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        onClick={() => {
-                          setForm({
-                            id: p.id,
-                            codigo_produto: p.codigo_produto,
-                            titulo: p.titulo,
-                            categoria: p.categoria,
-                            destino: p.destino,
-                            uf_destino: p.uf_destino || '',
-                            pais_destino: p.pais_destino || 'Brasil',
-                            duracao_dias: p.duracao_dias,
-                            duracao_noites: p.duracao_noites,
-                            regime_hospedagem: p.regime_hospedagem || 'SOMENTE_CAFE',
-                            descricao_resumida: p.descricao_resumida || '',
-                            inclusos_texto: p.inclusos_texto || '',
-                            nao_inclusos_texto: p.nao_inclusos_texto || '',
-                            texto_divulgacao_whatsapp: p.texto_divulgacao_whatsapp || '',
-                            preco_referencia_venda: p.preco_referencia_venda,
-                            custo_referencia_fornecedor: p.custo_referencia_fornecedor,
-                            id_fornecedor_principal: p.id_fornecedor_principal || '',
-                            status: p.status === 'INATIVO' ? 'INATIVO' : 'ATIVO',
-                          });
-                          setFormErr(null);
-                          setModalOpen(true);
-                        }}
-                        className="h-7 px-2 text-[11px]"
-                      >
-                        <Pencil size={12} />
-                      </Button>
+                      <>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          title="Editar produto"
+                          onClick={() => {
+                            setForm({
+                              id: p.id,
+                              codigo_produto: p.codigo_produto,
+                              titulo: p.titulo,
+                              categoria: p.categoria,
+                              destino: p.destino,
+                              uf_destino: p.uf_destino || '',
+                              pais_destino: p.pais_destino || 'Brasil',
+                              duracao_dias: p.duracao_dias,
+                              duracao_noites: p.duracao_noites,
+                              regime_hospedagem: p.regime_hospedagem || 'SOMENTE_CAFE',
+                              descricao_resumida: p.descricao_resumida || '',
+                              inclusos_texto: p.inclusos_texto || '',
+                              nao_inclusos_texto: p.nao_inclusos_texto || '',
+                              texto_divulgacao_whatsapp: p.texto_divulgacao_whatsapp || '',
+                              preco_referencia_venda: p.preco_referencia_venda,
+                              custo_referencia_fornecedor: p.custo_referencia_fornecedor,
+                              id_fornecedor_principal: p.id_fornecedor_principal || '',
+                              passeios_inclusos: p.passeios_inclusos || [],
+                              status: p.status === 'INATIVO' ? 'INATIVO' : 'ATIVO',
+                            });
+                            setFormErr(null);
+                            setModalOpen(true);
+                          }}
+                          className="h-7 px-2 text-[11px]"
+                        >
+                          <Pencil size={12} />
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          title="Excluir pacote com verificação"
+                          onClick={() => {
+                            setDeleteTargetProd(p);
+                            setDeleteConfirmTitle('');
+                            setDeleteBlockInfo(null);
+                            setDeleteErr(null);
+                          }}
+                          className="h-7 px-2 text-[11px] text-rose-300 hover:text-rose-200"
+                        >
+                          <Trash2 size={12} />
+                        </Button>
+                      </>
                     )}
                   </div>
                 </div>
@@ -377,119 +492,185 @@ export function ProductsModule({ user, onBackToDashboard }: ProductsModuleProps)
           <DialogDescription>Cadastre especificações, custos de referência e roteiro de divulgação.</DialogDescription>
           <form onSubmit={(e) => void handleSave(e)} className="space-y-3">
             {formErr && <div className="text-xs text-rose-300 bg-rose-500/10 p-2 rounded">{formErr}</div>}
-            <div className="grid gap-3 sm:grid-cols-2">
-              <label className="space-y-1 text-xs text-slate-300 sm:col-span-2">
-                <span>Título do produto / pacote *</span>
-                <input
-                  required
-                  className="w-full rounded-lg border border-white/10 bg-slate-900 px-3 py-2 text-xs text-slate-100"
-                  value={form.titulo}
-                  onChange={(e) => setForm({ ...form, titulo: e.target.value })}
-                />
-              </label>
-              <label className="space-y-1 text-xs text-slate-300">
-                <span>Categoria</span>
-                <select
-                  className="w-full rounded-lg border border-white/10 bg-slate-900 px-3 py-2 text-xs text-slate-100"
-                  value={form.categoria}
-                  onChange={(e) => setForm({ ...form, categoria: e.target.value })}
-                >
-                  <option value="PACOTE_NACIONAL">Pacote Nacional</option>
-                  <option value="PACOTE_INTERNACIONAL">Pacote Internacional</option>
-                  <option value="CRUZEIRO">Cruzeiro</option>
-                  <option value="EXCURSAO_PROPRIA">Excursão Própria</option>
-                  <option value="AEREO">Aéreo</option>
-                  <option value="HOTELARIA">Hotelaria</option>
-                  <option value="SEGURO_SERVICO">Seguro / Serviço</option>
-                </select>
-              </label>
-              <label className="space-y-1 text-xs text-slate-300">
-                <span>Destino *</span>
-                <input
-                  required
-                  className="w-full rounded-lg border border-white/10 bg-slate-900 px-3 py-2 text-xs text-slate-100"
-                  value={form.destino}
-                  onChange={(e) => setForm({ ...form, destino: e.target.value })}
-                />
-              </label>
-              <label className="space-y-1 text-xs text-slate-300">
-                <span>Duração (dias)</span>
-                <input
-                  type="number"
-                  min={1}
-                  className="w-full rounded-lg border border-white/10 bg-slate-900 px-3 py-2 text-xs text-slate-100"
-                  value={form.duracao_dias}
-                  onChange={(e) => setForm({ ...form, duracao_dias: Number(e.target.value) })}
-                />
-              </label>
-              <label className="space-y-1 text-xs text-slate-300">
-                <span>Noites</span>
-                <input
-                  type="number"
-                  min={0}
-                  className="w-full rounded-lg border border-white/10 bg-slate-900 px-3 py-2 text-xs text-slate-100"
-                  value={form.duracao_noites}
-                  onChange={(e) => setForm({ ...form, duracao_noites: Number(e.target.value) })}
-                />
-              </label>
-              <label className="space-y-1 text-xs text-slate-300">
-                <span>Preço venda referência (R$)</span>
-                <input
-                  type="number"
-                  step="0.01"
-                  min={0}
-                  className="w-full rounded-lg border border-white/10 bg-slate-900 px-3 py-2 text-xs text-slate-100"
-                  value={form.preco_referencia_venda}
-                  onChange={(e) => setForm({ ...form, preco_referencia_venda: Number(e.target.value) })}
-                />
-              </label>
-              {canViewFin && (
-                <label className="space-y-1 text-xs text-slate-300">
-                  <span>Custo fornecedor ref. (R$)</span>
+            <fieldset className="fieldset-card">
+              <legend>Identificação e destino</legend>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <label className="space-y-1 text-xs text-slate-300 sm:col-span-2">
+                  <span>Título do produto / pacote *</span>
                   <input
-                    type="number"
-                    step="0.01"
-                    min={0}
+                    required
                     className="w-full rounded-lg border border-white/10 bg-slate-900 px-3 py-2 text-xs text-slate-100"
-                    value={form.custo_referencia_fornecedor ?? 0}
-                    onChange={(e) => setForm({ ...form, custo_referencia_fornecedor: Number(e.target.value) })}
+                    value={form.titulo}
+                    onChange={(e) => setForm({ ...form, titulo: e.target.value })}
                   />
                 </label>
-              )}
-              <label className="space-y-1 text-xs text-slate-300 sm:col-span-2">
-                <span>Fornecedor / Operadora principal</span>
-                <select
-                  className="w-full rounded-lg border border-white/10 bg-slate-900 px-3 py-2 text-xs text-slate-100"
-                  value={form.id_fornecedor_principal || ''}
-                  onChange={(e) => setForm({ ...form, id_fornecedor_principal: e.target.value })}
-                >
-                  <option value="">Sem operadora fixa</option>
-                  {fornecedores.map((f) => (
-                    <option key={f.id} value={f.id}>
-                      {f.nome_fantasia || f.razao_social_ou_nome}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="space-y-1 text-xs text-slate-300 sm:col-span-2">
-                <span>Itens inclusos</span>
-                <textarea
-                  rows={2}
-                  className="w-full rounded-lg border border-white/10 bg-slate-900 px-3 py-2 text-xs text-slate-100"
-                  value={form.inclusos_texto || ''}
-                  onChange={(e) => setForm({ ...form, inclusos_texto: e.target.value })}
-                />
-              </label>
-              <label className="space-y-1 text-xs text-slate-300 sm:col-span-2">
-                <span>Texto pronto de divulgação (WhatsApp)</span>
-                <textarea
-                  rows={2}
-                  className="w-full rounded-lg border border-white/10 bg-slate-900 px-3 py-2 text-xs text-slate-100"
-                  value={form.texto_divulgacao_whatsapp || ''}
-                  onChange={(e) => setForm({ ...form, texto_divulgacao_whatsapp: e.target.value })}
-                />
-              </label>
-            </div>
+                <label className="space-y-1 text-xs text-slate-300">
+                  <span>Categoria</span>
+                  <select
+                    className="w-full rounded-lg border border-white/10 bg-slate-900 px-3 py-2 text-xs text-slate-100"
+                    value={form.categoria}
+                    onChange={(e) => setForm({ ...form, categoria: e.target.value })}
+                  >
+                    <option value="PACOTE_NACIONAL">Pacote Nacional</option>
+                    <option value="PACOTE_INTERNACIONAL">Pacote Internacional</option>
+                    <option value="CRUZEIRO">Cruzeiro</option>
+                    <option value="EXCURSAO_PROPRIA">Excursão Própria</option>
+                    <option value="AEREO">Aéreo</option>
+                    <option value="HOTELARIA">Hotelaria</option>
+                    <option value="SEGURO_SERVICO">Seguro / Serviço</option>
+                  </select>
+                </label>
+                <div className="grid grid-cols-3 gap-2">
+                  <label className="space-y-1 text-xs text-slate-300 col-span-2">
+                    <span>Destino *</span>
+                    <CityAutocomplete
+                      required
+                      placeholder="Ex.: Gramado"
+                      className="w-full rounded-lg border border-white/10 bg-slate-900 px-3 py-2 text-xs text-slate-100"
+                      value={form.destino}
+                      ufValue={form.uf_destino || ''}
+                      onChange={(val) => setForm({ ...form, destino: val })}
+                      onSelectCity={(city) =>
+                        setForm({ ...form, destino: city.nome, uf_destino: city.uf })
+                      }
+                    />
+                  </label>
+                  <label className="space-y-1 text-xs text-slate-300">
+                    <span>UF</span>
+                    <input
+                      maxLength={2}
+                      placeholder="RS"
+                      className="w-full rounded-lg border border-white/10 bg-slate-900 px-2.5 py-2 text-xs text-slate-100 uppercase"
+                      value={form.uf_destino || ''}
+                      onChange={(e) =>
+                        setForm({ ...form, uf_destino: e.target.value.toUpperCase() })
+                      }
+                    />
+                  </label>
+                </div>
+              </div>
+            </fieldset>
+
+            <fieldset className="fieldset-card">
+              <legend>Duração e valores (BRL)</legend>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <label className="space-y-1 text-xs text-slate-300">
+                  <span>Duração (dias)</span>
+                  <input
+                    type="number"
+                    min={1}
+                    className="w-full rounded-lg border border-white/10 bg-slate-900 px-3 py-2 text-xs text-slate-100 tabular-nums"
+                    value={form.duracao_dias}
+                    onChange={(e) => setForm({ ...form, duracao_dias: Number(e.target.value) })}
+                  />
+                </label>
+                <label className="space-y-1 text-xs text-slate-300">
+                  <span>Noites</span>
+                  <input
+                    type="number"
+                    min={0}
+                    className="w-full rounded-lg border border-white/10 bg-slate-900 px-3 py-2 text-xs text-slate-100 tabular-nums"
+                    value={form.duracao_noites}
+                    onChange={(e) => setForm({ ...form, duracao_noites: Number(e.target.value) })}
+                  />
+                </label>
+                <label className="space-y-1 text-xs text-slate-300">
+                  <span>Preço venda referência (R$)</span>
+                  <CurrencyInput
+                    allowEmpty
+                    className="w-full rounded-lg border border-white/10 bg-slate-900 px-3 py-2 text-xs text-slate-100"
+                    value={form.preco_referencia_venda || ''}
+                    onValueChange={(reais) => setForm({ ...form, preco_referencia_venda: reais })}
+                  />
+                </label>
+                {canViewFin && (
+                  <label className="space-y-1 text-xs text-slate-300">
+                    <span>Custo fornecedor ref. (R$)</span>
+                    <CurrencyInput
+                      allowEmpty
+                      className="w-full rounded-lg border border-white/10 bg-slate-900 px-3 py-2 text-xs text-slate-100"
+                      value={form.custo_referencia_fornecedor || ''}
+                      onValueChange={(reais) => setForm({ ...form, custo_referencia_fornecedor: reais })}
+                    />
+                  </label>
+                )}
+              </div>
+            </fieldset>
+
+            <fieldset className="fieldset-card">
+              <legend>Operadora, inclusão e divulgação</legend>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <label className="space-y-1 text-xs text-slate-300 sm:col-span-2">
+                  <span>Fornecedor / Operadora principal</span>
+                  <select
+                    className="w-full rounded-lg border border-white/10 bg-slate-900 px-3 py-2 text-xs text-slate-100"
+                    value={form.id_fornecedor_principal || ''}
+                    onChange={(e) => setForm({ ...form, id_fornecedor_principal: e.target.value })}
+                  >
+                    <option value="">Sem operadora fixa</option>
+                    {fornecedores.map((f) => (
+                      <option key={f.id} value={f.id}>
+                        {f.nome_fantasia || f.razao_social_ou_nome}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="space-y-1 text-xs text-slate-300 sm:col-span-2">
+                  <span>Itens inclusos</span>
+                  <textarea
+                    rows={2}
+                    className="w-full rounded-lg border border-white/10 bg-slate-900 px-3 py-2 text-xs text-slate-100"
+                    value={form.inclusos_texto || ''}
+                    onChange={(e) => setForm({ ...form, inclusos_texto: e.target.value })}
+                  />
+                </label>
+                <label className="space-y-1 text-xs text-slate-300 sm:col-span-2">
+                  <span>Texto pronto de divulgação (WhatsApp)</span>
+                  <textarea
+                    rows={2}
+                    className="w-full rounded-lg border border-white/10 bg-slate-900 px-3 py-2 text-xs text-slate-100"
+                    value={form.texto_divulgacao_whatsapp || ''}
+                    onChange={(e) => setForm({ ...form, texto_divulgacao_whatsapp: e.target.value })}
+                  />
+                </label>
+                <div className="space-y-1.5 text-xs text-slate-300 sm:col-span-2">
+                  <span>Passeios inclusos do catálogo ({(form.passeios_inclusos || []).length})</span>
+                  {passeiosCatalogo.length > 0 ? (
+                    <div className="grid gap-1.5 sm:grid-cols-2 max-h-36 overflow-y-auto rounded-lg border border-white/10 bg-slate-900/70 p-2">
+                      {passeiosCatalogo.map((ps) => {
+                        const selected = (form.passeios_inclusos || []).some((it) => it.id === ps.id);
+                        return (
+                          <label
+                            key={ps.id}
+                            className="flex items-center gap-2 rounded px-1.5 py-1 hover:bg-white/5 cursor-pointer text-[11px] text-slate-200"
+                          >
+                            <input
+                              type="checkbox"
+                              checked={selected}
+                              onChange={(e) => {
+                                const current: PasseioInclusoRef[] = form.passeios_inclusos || [];
+                                const next = e.target.checked
+                                  ? [...current.filter((it) => it.id !== ps.id), { id: ps.id, titulo: ps.titulo }]
+                                  : current.filter((it) => it.id !== ps.id);
+                                setForm({ ...form, passeios_inclusos: next });
+                              }}
+                            />
+                            <span className="truncate">
+                              {ps.titulo}
+                              {ps.destino ? ` (${ps.destino})` : ''}
+                            </span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  ) : (
+                    <p className="text-[11px] text-slate-500">
+                      Nenhum passeio ativo cadastrado no módulo Passeios.
+                    </p>
+                  )}
+                </div>
+              </div>
+            </fieldset>
             <div className="form-footer">
               <Button type="button" variant="outline" onClick={() => setModalOpen(false)}>Cancelar</Button>
               <Button type="submit" disabled={saving}>
@@ -530,7 +711,7 @@ export function ProductsModule({ user, onBackToDashboard }: ProductsModuleProps)
                       </div>
                       {canViewFin && (
                         <div className="text-emerald-300">
-                          Comissão {Math.round(Number(t.comissao_percentual || 0) * 100)}%
+                          Comissão {Math.round(Number(t.comissao_percentual || 0))}%
                         </div>
                       )}
                     </div>
@@ -567,24 +748,20 @@ export function ProductsModule({ user, onBackToDashboard }: ProductsModuleProps)
                     onChange={(e) => setTarifaForm({ ...tarifaForm, titulo_tarifa: e.target.value })}
                   />
                   {canViewFin && (
-                    <input
-                      type="number"
-                      step="0.01"
-                      min={0}
+                    <CurrencyInput
+                      allowEmpty
                       placeholder="Custo net (R$)"
                       className="rounded-lg border border-white/10 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-100"
-                      value={tarifaForm.custo_neto ?? 0}
-                      onChange={(e) => setTarifaForm({ ...tarifaForm, custo_neto: Number(e.target.value) })}
+                      value={tarifaForm.custo_neto || ''}
+                      onValueChange={(reais) => setTarifaForm({ ...tarifaForm, custo_neto: reais })}
                     />
                   )}
-                  <input
-                    type="number"
-                    step="0.01"
-                    min={0}
+                  <CurrencyInput
+                    allowEmpty
                     placeholder="Preço sugerido (R$)"
                     className="rounded-lg border border-white/10 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-100"
-                    value={tarifaForm.preco_sugerido}
-                    onChange={(e) => setTarifaForm({ ...tarifaForm, preco_sugerido: Number(e.target.value) })}
+                    value={tarifaForm.preco_sugerido || ''}
+                    onValueChange={(reais) => setTarifaForm({ ...tarifaForm, preco_sugerido: reais })}
                   />
                 </div>
                 <div className="flex justify-end">
@@ -596,6 +773,109 @@ export function ProductsModule({ user, onBackToDashboard }: ProductsModuleProps)
               </form>
             )}
           </div>
+        </DialogContent>
+      </Dialog>
+      {/* Modal Exclusão Segura de Pacote */}
+      <Dialog
+        open={Boolean(deleteTargetProd)}
+        onOpenChange={(open) => {
+          if (!open && !deletingProd) {
+            setDeleteTargetProd(null);
+            setDeleteConfirmTitle('');
+            setDeleteBlockInfo(null);
+            setDeleteErr(null);
+          }
+        }}
+      >
+        <DialogContent className="max-w-md">
+          <DialogTitle>Excluir pacote do catálogo</DialogTitle>
+          <DialogDescription>
+            {deleteTargetProd
+              ? `Exclusão física de "${deleteTargetProd.titulo}" (${deleteTargetProd.codigo_produto}).`
+              : ''}
+          </DialogDescription>
+
+          {deleteTargetProd && (
+            <div className="space-y-3 text-xs">
+              <div className="rounded-xl border border-amber-400/25 bg-amber-500/10 p-3 text-amber-100">
+                Pacotes vinculados a vendas, tarifas, cotações ou leads de CRM são
+                protegidos contra remoção física. Caso não possua vínculos, a exclusão é
+                definitiva e registrada em auditoria.
+              </div>
+
+              {deleteErr && (
+                <div className="rounded-lg border border-rose-400/30 bg-rose-500/10 p-2.5 text-rose-200">
+                  {deleteErr}
+                </div>
+              )}
+
+              {deleteBlockInfo && !deleteBlockInfo.excluido && (
+                <div className="rounded-xl border border-amber-400/30 bg-amber-500/10 p-3 space-y-2 text-amber-100">
+                  <p className="font-medium">Exclusão bloqueada por vínculos ativos:</p>
+                  <p>{deleteBlockInfo.motivo_bloqueio}</p>
+                  {deleteBlockInfo.dependencias && (
+                    <div className="grid grid-cols-2 gap-1.5 text-[11px] pt-1">
+                      <span>Vendas: {deleteBlockInfo.dependencias.vendas}</span>
+                      <span>Tarifas: {deleteBlockInfo.dependencias.tarifas}</span>
+                      <span>Cotações: {deleteBlockInfo.dependencias.cotacoes}</span>
+                      <span>Leads CRM: {deleteBlockInfo.dependencias.leads}</span>
+                    </div>
+                  )}
+                  {deleteTargetProd.status === 'ATIVO' && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={deletingProd}
+                      onClick={() => void handleInactivateBlockedProd()}
+                    >
+                      {deletingProd && <Loader2 size={12} className="animate-spin" />}
+                      Inativar pacote agora
+                    </Button>
+                  )}
+                </div>
+              )}
+
+              <label className="block space-y-1 text-slate-300">
+                <span>
+                  Digite exatamente <strong>{deleteTargetProd.titulo}</strong> para confirmar:
+                </span>
+                <input
+                  type="text"
+                  className="w-full rounded-lg border border-white/10 bg-slate-900 px-3 py-2 text-xs text-slate-100"
+                  placeholder={deleteTargetProd.titulo}
+                  value={deleteConfirmTitle}
+                  onChange={(e) => {
+                    setDeleteConfirmTitle(e.target.value);
+                    setDeleteErr(null);
+                  }}
+                />
+              </label>
+
+              <div className="form-footer">
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={deletingProd}
+                  onClick={() => setDeleteTargetProd(null)}
+                >
+                  Cancelar
+                </Button>
+                <Button
+                  type="button"
+                  variant="destructive"
+                  disabled={
+                    deletingProd ||
+                    deleteConfirmTitle.trim() !== deleteTargetProd.titulo.trim()
+                  }
+                  onClick={() => void handleConfirmSafeDelete()}
+                >
+                  {deletingProd && <Loader2 size={13} className="animate-spin" />}
+                  Excluir definitivamente
+                </Button>
+              </div>
+            </div>
+          )}
         </DialogContent>
       </Dialog>
     </main>

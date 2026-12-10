@@ -1,10 +1,19 @@
 import {
+  calcularDuracaoDiasNoites,
+  normalizeCidadesRoteiro,
+} from '../src/lib/odyssey/excursions';
+import {
   calcPercentCentavos,
   fromCentavos,
   parsePtBrNumber,
   splitCentavos,
   toCentavos,
 } from '../src/lib/odyssey/money';
+import { calcularViabilidadeExcursao } from '../src/lib/odyssey/pricing';
+import {
+  buildExcursionWhatsAppMessage,
+  buildWhatsAppShareUrl,
+} from '../src/lib/odyssey/whatsappMessage';
 import { InMemoryFirestoreStore } from '../src/services/firebase/storeAdapter';
 import {
   OdysseyClient,
@@ -71,7 +80,7 @@ async function runTests(): Promise<void> {
   await test('Bootstrap exclusivo Master Owner, imutabilidade e RBAC granular', async () => {
     const store = new InMemoryFirestoreStore({
       uid: 'uid-master-1',
-      email: 'vinyalonso3@gmail.com',
+      email: 'odysseyturpp@gmail.com',
       emailVerified: true,
     });
     const client = new OdysseyClient(store);
@@ -88,7 +97,7 @@ async function runTests(): Promise<void> {
           id: me.usuario!.id,
           username: me.usuario!.username,
           nome_completo: me.usuario!.nome_completo,
-          email: 'vinyalonso3@gmail.com',
+          email: 'odysseyturpp@gmail.com',
           perfil: 'OPERACIONAL',
           status: 'INATIVO',
         }),
@@ -135,10 +144,289 @@ async function runTests(): Promise<void> {
     );
   });
 
+  await test('Trava sistema_bootstrap/master_lock, anti-duplicidade, anti-escalação e logout/relogin', async () => {
+    const store = new InMemoryFirestoreStore(null);
+    const client = new OdysseyClient(store);
+
+    // 1. E-mail não verificado bloqueado
+    store.setAuthContext({
+      uid: 'uid-master-unverified',
+      email: 'odysseyturpp@gmail.com',
+      emailVerified: false,
+    });
+    await expectErrorCode(
+      () => client.getMe(),
+      'AUTH_EMAIL_NAO_VERIFICADO',
+      'E-mail master não verificado não pode fazer bootstrap'
+    );
+
+    // 2. Outro e-mail não autorizado não pode reivindicar bootstrap master
+    store.setAuthContext({
+      uid: 'uid-intruso',
+      email: 'intruso@gmail.com',
+      emailVerified: true,
+    });
+    await expectErrorCode(
+      () => client.getMe(),
+      'AUTH_NAO_AUTORIZADO',
+      'Outro e-mail não pode reivindicar perfil master'
+    );
+    assertEqual(
+      await store.getDoc('sistema_bootstrap', 'master_lock'),
+      null,
+      'Trava master_lock não é criada por e-mail intruso'
+    );
+
+    // 3. Disputa concorrente inicial: master oficial odysseyturpp@gmail.com vs segundo UID falso
+    store.setAuthContext({
+      uid: 'uid-master-real',
+      email: 'odysseyturpp@gmail.com',
+      emailVerified: true,
+    });
+    const me1 = await client.getMe({ registrar_login: true });
+    assertEqual(me1.usuario?.perfil, 'PROPRIETARIO_MASTER', 'Primeiro acesso cria PROPRIETARIO_MASTER');
+
+    const lockDoc = await store.getDoc<{ master_uid: string; master_email: string; master_user_id: string }>(
+      'sistema_bootstrap',
+      'master_lock'
+    );
+    assert(lockDoc !== null, 'Documento sistema_bootstrap/master_lock criado');
+    assertEqual(lockDoc?.master_uid, 'uid-master-real', 'Trava vinculada ao UID real');
+    assertEqual(lockDoc?.master_email, 'odysseyturpp@gmail.com', 'Trava vinculada ao e-mail oficial');
+
+    // 4. Segundo UID tentando usar o mesmo e-mail após trava criada é bloqueado
+    store.setAuthContext({
+      uid: 'uid-master-impostor-2',
+      email: 'odysseyturpp@gmail.com',
+      emailVerified: true,
+    });
+    await expectErrorCode(
+      () => client.getMe(),
+      'MASTER_JA_INICIALIZADO',
+      'Segundo UID não pode sequestrar perfil master após lock'
+    );
+
+    // 5. Tentativas concorrentes com Promise.allSettled após trava já criada
+    const [c1, c2] = await Promise.allSettled([client.getMe(), client.getMe()]);
+    assertEqual(c1.status, 'rejected', 'Concorrente UID impostor 1 rejeitado');
+    assertEqual(c2.status, 'rejected', 'Concorrente UID impostor 2 rejeitado');
+
+    // 6. Logout e novo login com a conta oficial autorizada persistem normalmente
+    store.setAuthContext({
+      uid: 'uid-master-real',
+      email: 'odysseyturpp@gmail.com',
+      emailVerified: true,
+      usuario: me1.usuario,
+    });
+    const out = await client.logout({ motivo: 'Teste logout' });
+    assertEqual(out.ok, true, 'Logout executado');
+
+    store.setAuthContext({
+      uid: 'uid-master-real',
+      email: 'odysseyturpp@gmail.com',
+      emailVerified: true,
+    });
+    const relogin = await client.getMe({ registrar_login: true });
+    assertEqual(relogin.usuario?.id, me1.usuario?.id, 'Re-login resolve o mesmo usuário master');
+    assertEqual(relogin.usuario?.perfil, 'PROPRIETARIO_MASTER', 'Re-login mantém perfil master');
+
+    // 7. Usuário comum e administrador não conseguem elevar permissões para PROPRIETARIO_MASTER
+    const adminUser = await client.salvarUsuario({
+      username: 'admin_secundario',
+      nome_completo: 'Admin Secundário',
+      email: 'admin2@odysseytur.com.br',
+      perfil: 'ADMINISTRADOR',
+      status: 'ATIVO',
+    });
+    const opUser = await client.salvarUsuario({
+      username: 'op_padrao',
+      nome_completo: 'Operador Padrão',
+      email: 'op2@odysseytur.com.br',
+      perfil: 'OPERACIONAL',
+      status: 'ATIVO',
+    });
+
+    store.setAuthContext({
+      uid: 'uid-op-padrao',
+      email: 'op2@odysseytur.com.br',
+      emailVerified: true,
+    });
+    await client.getMe();
+    await expectErrorCode(
+      () =>
+        client.salvarUsuario({
+          id: opUser.id,
+          username: opUser.username,
+          nome_completo: opUser.nome_completo,
+          email: opUser.email,
+          perfil: 'PROPRIETARIO_MASTER',
+          status: 'ATIVO',
+        }),
+      'PERMISSAO_NEGADA',
+      'Usuário comum não pode elevar próprio perfil para PROPRIETARIO_MASTER'
+    );
+
+    store.setAuthContext({
+      uid: 'uid-admin-sec',
+      email: 'admin2@odysseytur.com.br',
+      emailVerified: true,
+    });
+    await client.getMe();
+    await expectErrorCode(
+      () =>
+        client.salvarUsuario({
+          id: adminUser.id,
+          username: adminUser.username,
+          nome_completo: adminUser.nome_completo,
+          email: adminUser.email,
+          perfil: 'PROPRIETARIO_MASTER',
+          status: 'ATIVO',
+        }),
+      'MASTER_UNICO',
+      'Administrador secundário não pode promover a PROPRIETARIO_MASTER'
+    );
+  });
+
+  await test('Atualizações parciais sem sobrescrever createdAt e fluxo OPERACIONAL criar/cancelar reserva', async () => {
+    const store = new InMemoryFirestoreStore({
+      uid: 'uid-master-crud',
+      email: 'odysseyturpp@gmail.com',
+      emailVerified: true,
+    });
+    const client = new OdysseyClient(store);
+    await client.getMe();
+
+    await client.salvarUsuario({
+      username: 'op_reservas',
+      nome_completo: 'Operador Reservas',
+      email: 'opreservas@odysseytur.com.br',
+      perfil: 'OPERACIONAL',
+      status: 'ATIVO',
+    });
+
+    const cli = await client.salvarCliente({
+      nome_completo: 'Luciana Atualiza',
+      cpf_numero: '12312312300',
+      telefone_whatsapp: '18999990000',
+    });
+    const cliBefore = await store.getDoc<{ createdAt: string }>('clientes', cli.id);
+    const cliUpdated = await client.salvarCliente({
+      id: cli.id,
+      nome_completo: 'Luciana Atualizada',
+      telefone_whatsapp: '18999991111',
+    });
+    const cliAfter = await store.getDoc<{ createdAt: string }>('clientes', cliUpdated.id);
+    assertEqual(cliAfter?.createdAt, cliBefore?.createdAt, 'Update de cliente preserva createdAt');
+
+    const prod = await client.salvarProduto({
+      titulo: 'Pacote Bonito',
+      destino: 'Bonito',
+      uf_destino: 'MS',
+      categoria: 'PACOTE_NACIONAL',
+      preco_referencia_venda: 2200,
+    });
+    const prodBefore = await store.getDoc<{ createdAt: string }>('produtos', prod.id);
+    await client.salvarProduto({
+      id: prod.id,
+      titulo: 'Pacote Bonito Premium',
+      destino: 'Bonito',
+      uf_destino: 'MS',
+      categoria: 'PACOTE_NACIONAL',
+      preco_referencia_venda: 2400,
+    });
+    const prodAfter = await store.getDoc<{ createdAt: string }>('produtos', prod.id);
+    assertEqual(prodAfter?.createdAt, prodBefore?.createdAt, 'Update de produto preserva createdAt');
+
+    const lead = await client.salvarLeadCrm({
+      id_cliente: cli.id,
+      titulo_oportunidade: 'Bonito Julho',
+      destino_interesse: 'Bonito - MS',
+      valor_estimado: 4800,
+    });
+    const leadBefore = await store.getDoc<{ createdAt: string }>('crm_leads', lead.id);
+    await client.salvarLeadCrm({
+      id: lead.id,
+      id_cliente: cli.id,
+      titulo_oportunidade: 'Bonito Julho VIP',
+      etapa_funil: 'QUALIFICADO',
+    });
+    const leadAfter = await store.getDoc<{ createdAt: string }>('crm_leads', lead.id);
+    assertEqual(leadAfter?.createdAt, leadBefore?.createdAt, 'Update de lead preserva createdAt');
+
+    const forn = await client.salvarFornecedor({
+      razao_social_ou_nome: 'Viação Pantanal',
+      tipo_pessoa: 'PJ',
+      categoria: 'TRANSPORTE',
+      telefone_principal: '1832221111',
+    });
+    const veic = await client.salvarVeiculo({
+      id_fornecedor: forn.id,
+      nome_identificacao: 'Micro 24',
+      tipo_transporte: 'MICRO_ONIBUS',
+      capacidade_legal_passageiros: 24,
+      qtd_assentos_fisicos_passageiros: 24,
+    });
+    const ponto = await client.salvarPontoEmbarque({
+      nome_ponto: 'Parque do Povo',
+      cidade: 'Presidente Prudente',
+      uf: 'SP',
+    });
+    const exc = await client.criarExcursao({
+      titulo: 'Bonito Feriado',
+      destino: 'Bonito',
+      uf_destino: 'MS',
+      modalidade: 'PERSONALIZADA',
+      data_saida: '2026-09-04',
+      data_retorno: '2026-09-08',
+      id_veiculo: veic.id,
+      capacidade_legal_passageiros: 24,
+      qtd_base_planejada: 20,
+      preco_venda_padrao: 1800,
+      status: 'ABERTA',
+    });
+    const embSaved = await client.salvarEmbarquesExcursao({
+      id_excursao: exc.excursao.id,
+      itens: [{ id_ponto_embarque: ponto.id, ordem_parada: 1, horario_previsto: '06:00' }],
+    });
+    const embId = String((embSaved.itens as Array<{ id: string }>)[0].id);
+    const det = await client.detalharExcursao(exc.excursao.id);
+    const pax = await client.salvarPassageiro({
+      id_cliente_pessoa: cli.id,
+      nome_completo: 'Luciana Atualizada',
+      documento_tipo: 'RG',
+      documento_numero: '445556667',
+      data_nascimento: '1991-01-10',
+    });
+
+    // Troca para perfil OPERACIONAL e cria + cancela pré-reserva
+    store.setAuthContext({
+      uid: 'uid-op-reservas',
+      email: 'opreservas@odysseytur.com.br',
+      emailVerified: true,
+    });
+    await client.getMe();
+    const res = await client.criarPreReserva({
+      id_excursao: exc.excursao.id,
+      id_cliente: cli.id,
+      passageiros: [{ id_passageiro: pax.id, id_assento: det.assentos[0].id, id_embarque: embId }],
+    });
+    const resId = String((res.reserva as { id: string }).id);
+    const cancelled = await client.cancelarReserva({
+      id_reserva: resId,
+      motivo_cancelamento: 'Desistência do cliente',
+      regra_cancelamento_aplicada: 'ISENTO_TOTAL',
+    });
+    assertEqual(
+      (cancelled.reserva as { status_reserva: string }).status_reserva,
+      'CANCELADA',
+      'OPERACIONAL cancela pré-reserva sem bloqueio'
+    );
+  });
+
   await test('Conflito de veículo em excursões, geração de assentos e concorrência transacional de reserva', async () => {
     const store = new InMemoryFirestoreStore({
       uid: 'uid-master-1',
-      email: 'vinyalonso3@gmail.com',
+      email: 'odysseyturpp@gmail.com',
       emailVerified: true,
     });
     const client = new OdysseyClient(store);
@@ -415,7 +703,7 @@ async function runTests(): Promise<void> {
     // Para testar listagem operacional criamos usuário operacional antes ou reaproveitamos
     const opStore = new InMemoryFirestoreStore({
       uid: 'uid-master-1',
-      email: 'vinyalonso3@gmail.com',
+      email: 'odysseyturpp@gmail.com',
       emailVerified: true,
     });
     const opClient = new OdysseyClient(opStore);
@@ -445,7 +733,7 @@ async function runTests(): Promise<void> {
     // Volta para Master e testa anonimização LGPD
     store.setAuthContext({
       uid: 'uid-master-1',
-      email: 'vinyalonso3@gmail.com',
+      email: 'odysseyturpp@gmail.com',
       emailVerified: true,
     });
     await client.anonimizarTitular({
@@ -467,7 +755,7 @@ async function runTests(): Promise<void> {
   await test('Conversão atômica de Cotação para Venda Intermediada (CRM + Financeiro)', async () => {
     const store = new InMemoryFirestoreStore({
       uid: 'uid-master-1',
-      email: 'vinyalonso3@gmail.com',
+      email: 'odysseyturpp@gmail.com',
       emailVerified: true,
     });
     const client = new OdysseyClient(store);
@@ -552,7 +840,7 @@ async function runTests(): Promise<void> {
   await test('Integridade da cadeia SHA-256 de auditoria, detecção de fraude, reconciliação e Backup/Restore', async () => {
     const store = new InMemoryFirestoreStore({
       uid: 'uid-master-1',
-      email: 'vinyalonso3@gmail.com',
+      email: 'odysseyturpp@gmail.com',
       emailVerified: true,
     });
     const client = new OdysseyClient(store);
@@ -605,7 +893,7 @@ async function runTests(): Promise<void> {
   await test('Importador Legado de Planilhas (JSON & CSV com Dry-Run e Idempotência)', async () => {
     const store = new InMemoryFirestoreStore({
       uid: 'uid-master-1',
-      email: 'vinyalonso3@gmail.com',
+      email: 'odysseyturpp@gmail.com',
       emailVerified: true,
     });
     const client = new OdysseyClient(store);
@@ -687,6 +975,311 @@ async function runTests(): Promise<void> {
     const cliSummary = imported2.resumo_por_aba.find((r) => r.aba === 'CLIENTES');
     assertEqual(cliSummary?.novos, 0, 'Reimportação não duplica cliente existente');
     assertEqual(cliSummary?.existentes_atualizados, 1, 'Reimportação atualiza registro existente');
+  });
+
+  await test('Roteiros multicidades, cálculo dias/noites, módulo Passeios e exclusão segura', async () => {
+    // 1. Duração UTC exata de dias/noites
+    const d1 = calcularDuracaoDiasNoites('2026-01-10', '2026-01-16');
+    assertEqual(d1?.dias, 7, '10 a 16/01 = 7 dias');
+    assertEqual(d1?.noites, 6, '10 a 16/01 = 6 noites');
+    const dSame = calcularDuracaoDiasNoites('2026-05-01', '2026-05-01');
+    assertEqual(dSame?.dias, 1, 'Mesma data = 1 dia');
+    assertEqual(dSame?.noites, 0, 'Mesma data = 0 noites');
+    assertEqual(calcularDuracaoDiasNoites('2026-05-10', '2026-05-02'), null, 'Data invertida retorna null');
+
+    // 2. Sanitização e ordenação de paradas
+    const paradas = normalizeCidadesRoteiro([
+      { cidade: '  Gramado ', uf: 'rs', ordem: 99, qtd_noites: 3, observacoes: 'Centro' },
+      { cidade: '   ', uf: 'SC', ordem: 2, qtd_noites: 1 },
+      { cidade: 'Canela', uf: 'RS', ordem: 5, qtd_noites: -2 },
+    ]);
+    assertEqual(paradas.length, 2, 'Remove paradas sem cidade');
+    assertEqual(paradas[0].ordem, 1, 'Reordena a partir de 1');
+    assertEqual(paradas[0].uf, 'RS', 'Normaliza UF maiúscula');
+    assertEqual(paradas[1].qtd_noites, 0, 'Impede noites negativas');
+
+    // 3. Fluxo completo de Passeios + RBAC custo_neto + bloqueio REGISTRO_VINCULADO
+    const store = new InMemoryFirestoreStore({
+      uid: 'uid-master-tours',
+      email: 'odysseyturpp@gmail.com',
+      emailVerified: true,
+    });
+    const client = new OdysseyClient(store);
+    await client.getMe();
+
+    await client.salvarUsuario({
+      username: 'op_tours',
+      nome_completo: 'Operador Passeios',
+      email: 'optours@odysseytur.com.br',
+      perfil: 'OPERACIONAL',
+      status: 'ATIVO',
+    });
+
+    const pasEscuna = await client.salvarPasseio({
+      titulo: 'Passeio de Escuna Angra',
+      categoria: 'PASSEIO',
+      destino: 'Angra dos Reis',
+      uf: 'RJ',
+      duracao_horas: 6,
+      inclui_transporte: true,
+      preco_venda: 180,
+      custo_neto: 110,
+    });
+    const pasSolto = await client.salvarPasseio({
+      titulo: 'Ingresso Museu Histórico',
+      categoria: 'INGRESSO',
+      destino: 'Ouro Preto',
+      uf: 'MG',
+      preco_venda: 50,
+      custo_neto: 30,
+    });
+
+    const veic = await client.salvarVeiculo({
+      nome_identificacao: 'Ônibus Passeios',
+      tipo_transporte: 'ONIBUS_EXECUTIVO',
+      capacidade_legal_passageiros: 40,
+      qtd_assentos_fisicos_passageiros: 40,
+    });
+    const exc = await client.criarExcursao({
+      titulo: 'Costa Verde Completa',
+      destino: 'Angra dos Reis',
+      uf_destino: 'RJ',
+      data_saida: '2026-10-10',
+      data_retorno: '2026-10-12',
+      id_veiculo: veic.id,
+      capacidade_legal_passageiros: 40,
+      qtd_base_planejada: 25,
+      preco_venda_padrao: 950,
+      cidades_roteiro: [
+        { cidade: 'Paraty', uf: 'RJ', ordem: 1, qtd_noites: 1 },
+        { cidade: 'Angra dos Reis', uf: 'RJ', ordem: 2, qtd_noites: 1 },
+      ],
+    });
+    assertEqual(exc.excursao.qtd_dias, 3, 'Excursão grava qtd_dias automático');
+    assertEqual(exc.excursao.qtd_noites, 2, 'Excursão grava qtd_noites automático');
+    assertEqual(exc.excursao.cidades_roteiro?.length, 2, 'Excursão grava paradas ordenadas');
+
+    await client.salvarServicosExcursao({
+      id_excursao: exc.excursao.id,
+      itens: [
+        {
+          id_servico_catalogo: pasEscuna.id,
+          categoria_servico: 'PASSEIO',
+          nome_item: pasEscuna.titulo,
+          esta_incluido: false,
+          valor_opcional_referencia: 180,
+        },
+      ],
+    });
+
+    // Bloqueia exclusão física de passeio vinculado a excursão
+    await expectErrorCode(
+      () => client.excluirPasseio(pasEscuna.id),
+      'REGISTRO_VINCULADO',
+      'Impede excluir passeio vinculado a excursão'
+    );
+
+    // Permite excluir passeio sem vínculos
+    const delPas = await client.excluirPasseio(pasSolto.id);
+    assertEqual(delPas.ok, true, 'Exclui passeio sem vínculos');
+
+    // Pacote vinculado impede exclusão física; pacote livre é excluído com auditoria
+    const prodLivre = await client.salvarProduto({
+      titulo: 'Pacote Livre Exclusão',
+      destino: 'Foz do Iguaçu',
+      uf_destino: 'PR',
+      preco_referencia_venda: 1200,
+    });
+    const prodComVenda = await client.salvarProduto({
+      titulo: 'Pacote Vinculado',
+      destino: 'Gramado',
+      uf_destino: 'RS',
+      preco_referencia_venda: 2800,
+      passeios_inclusos: [{ id: pasEscuna.id, titulo: pasEscuna.titulo }],
+    });
+    const forn = await client.salvarFornecedor({
+      razao_social_ou_nome: 'Operadora Sul',
+      tipo_pessoa: 'PJ',
+    });
+    await client.salvarFornecedorTarifaProduto({
+      id_produto: prodComVenda.id,
+      id_fornecedor: forn.id,
+      titulo_tarifa: 'Tarifa Base',
+      custo_neto: 2100,
+      preco_sugerido: 2800,
+    });
+
+    const resBlock = await client.excluirProdutoSeguro(prodComVenda.id);
+    assertEqual(resBlock.excluido, false, 'Bloqueia exclusão de pacote com tarifa vinculada');
+    assertEqual(resBlock.dependencias?.tarifas, 1, 'Informa contagem exata de dependências');
+
+    const resOk = await client.excluirProdutoSeguro(prodLivre.id);
+    assertEqual(resOk.excluido, true, 'Exclui pacote sem dependências');
+
+    // OPERACIONAL não recebe custo_neto do catálogo de passeios
+    store.setAuthContext({
+      uid: 'uid-op-tours',
+      email: 'optours@odysseytur.com.br',
+      emailVerified: true,
+    });
+    await client.getMe();
+    const listOp = await client.listarPasseios();
+    assertEqual(listOp[0]?.custo_neto, undefined, 'OPERACIONAL não visualiza custo_neto de passeios');
+  });
+
+  await test('Calculadora de viabilidade, custos categorizados e gerador de WhatsApp', async () => {
+    // 1. Markup & Margem em centavos inteiros
+    const resMarkup = calcularViabilidadeExcursao({
+      custosFixosCent: 400000, // R$ 4.000,00
+      custoVariavelUnitarioCent: 10000, // R$ 100,00
+      precoAtualCent: 35000, // R$ 350,00
+      capacidadeTotal: 40,
+      metaMinima: 20,
+      ocupacaoSimulada: 20,
+      modo: 'MARKUP',
+      taxaPercent: 50,
+    });
+    // Custo unitário em 20 pax = (400000/20) + 10000 = 30000 (R$ 300,00). +50% markup = 45000 (R$ 450,00)
+    assertEqual(resMarkup.custoTotalUnitarioCent, 30000, 'Custo total unitário em 20 pax');
+    assertEqual(resMarkup.precoSugeridoCent, 45000, 'Preço sugerido com 50% markup = R$ 450,00');
+    assertEqual(resMarkup.pontoEquilibrioAtual, 16, 'Break-even: ceil(400000 / 25000) = 16 pax');
+    assertEqual(resMarkup.comparativos.length, 4, 'Gera 4 cenários comparativos');
+
+    const resMargemErr = calcularViabilidadeExcursao({
+      custosFixosCent: 100000,
+      custoVariavelUnitarioCent: 5000,
+      precoAtualCent: 10000,
+      capacidadeTotal: 40,
+      metaMinima: 10,
+      ocupacaoSimulada: 20,
+      modo: 'MARGEM',
+      taxaPercent: 100,
+    });
+    assert(Boolean(resMargemErr.erroCalculo), 'Bloqueia margem >= 100%');
+
+    const resInviavel = calcularViabilidadeExcursao({
+      custosFixosCent: 200000,
+      custoVariavelUnitarioCent: 15000,
+      precoAtualCent: 10000,
+      capacidadeTotal: 40,
+      metaMinima: 15,
+      ocupacaoSimulada: 20,
+      modo: 'MARKUP',
+      taxaPercent: 20,
+    });
+    assertEqual(resInviavel.pontoEquilibrioAtual, 'INVIAVEL', 'Marca INVIAVEL quando preço <= custo variável');
+
+    // 2. Mensagem WhatsApp (Grupo vs Individual) estritamente fiel aos dados
+    const msgGrupo = buildExcursionWhatsAppMessage({
+      excursao: {
+        id: 'exc_wpp',
+        codigo_excursao: 'EXC-55',
+        titulo: 'Feriado em Bonito',
+        destino: 'Bonito',
+        uf_destino: 'MS',
+        modalidade: 'MULTI_DIAS',
+        data_saida: '2026-11-12',
+        hora_saida: '22:00',
+        data_retorno: '2026-11-16',
+        hora_retorno: '06:00',
+        qtd_dias: 5,
+        qtd_noites: 4,
+        id_veiculo: 'v1',
+        capacidade_legal_passageiros: 44,
+        qtd_base_planejada: 30,
+        preco_venda_padrao: 1650,
+        sinal_minimo_percentual: 20,
+        cidades_roteiro: [{ cidade: 'Bonito', uf: 'MS', ordem: 1, qtd_noites: 3 }],
+        status: 'ABERTA',
+      },
+      embarques: [
+        {
+          id: 'e1',
+          id_ponto_embarque: 'p1',
+          ordem_parada: 1,
+          horario_embarque: '22:00',
+          nome_ponto: 'Parque do Povo',
+          cidade: 'Presidente Prudente',
+          uf: 'SP',
+        },
+      ],
+      servicos: [
+        { id: 's1', nome_item: 'Transporte executivo', esta_incluido: true },
+        { id: 's2', nome_item: 'Flutuação Rio Sucuri', esta_incluido: false, valor_opcional_referencia: 290 },
+      ],
+      modo: 'GRUPO',
+      vagasDisponiveis: 12,
+    });
+    assert(msgGrupo.includes('Feriado em Bonito'), 'Inclui título da excursão');
+    assert(msgGrupo.includes('Parque do Povo'), 'Inclui ponto de embarque');
+    assert(msgGrupo.includes('Flutuação Rio Sucuri'), 'Inclui serviço opcional');
+    assert(msgGrupo.includes('12'), 'Inclui vagas disponíveis');
+
+    const msgInd = buildExcursionWhatsAppMessage({
+      excursao: {
+        id: 'exc_wpp',
+        codigo_excursao: 'EXC-55',
+        titulo: 'Feriado em Bonito',
+        destino: 'Bonito',
+        modalidade: 'MULTI_DIAS',
+        data_saida: '2026-11-12',
+        data_retorno: '2026-11-16',
+        id_veiculo: 'v1',
+        capacidade_legal_passageiros: 44,
+        qtd_base_planejada: 30,
+        preco_venda_padrao: 1650,
+        status: 'ABERTA',
+      },
+      modo: 'INDIVIDUAL',
+    });
+    assert(msgInd.includes('Olá! Tudo bem?'), 'Modo individual usa saudação personalizada');
+    assert(buildWhatsAppShareUrl(msgInd).startsWith('https://wa.me/?text='), 'URL wa.me codificada');
+  });
+
+  await test('Normalização segura de documento legado usuarios/usr_master_viny no bootstrap e re-login', async () => {
+    const { hasTimestampField } = await import('../src/services/firebase/storeAdapter');
+    const store = new InMemoryFirestoreStore({
+      uid: 'kfq2gYXNH0gqMM9pnRwpzNypRfr1',
+      email: 'odysseyturpp@gmail.com',
+      emailVerified: true,
+    });
+
+    // Simula documento legado preexistente em usuarios/usr_master_viny (createdAt string, campos legados e sem username)
+    await store.setDoc('usuarios', 'usr_master_viny', {
+      id: 'usr_master_viny',
+      nome_completo: 'Odyssey Tur Master',
+      email: 'OdysseyTurPP@gmail.com',
+      perfil: 'PROPRIETARIO_MASTER',
+      permissoes: ['*'],
+      status: 'ATIVO',
+      criado_em: '2026-01-01T00:00:00.000Z',
+      atualizado_em: '2026-01-01T00:00:00.000Z',
+      firebase_vinculado: false,
+      excluido_logico: false,
+      createdAt: '2026-01-01T00:00:00.000Z',
+    });
+
+    const client = new OdysseyClient(store);
+    const me = await client.getMe({ registrar_login: true });
+    assertEqual(me.usuario.id, 'usr_master_viny', 'Resolve usuário master legado existente');
+    assertEqual(me.usuario.perfil, 'PROPRIETARIO_MASTER', 'Mantém perfil PROPRIETARIO_MASTER');
+    assertEqual(me.usuario.email, 'odysseyturpp@gmail.com', 'Normaliza e-mail para minúsculas');
+
+    const repaired = await store.getDoc<Record<string, unknown>>('usuarios', 'usr_master_viny');
+    assert(repaired !== null, 'Documento usr_master_viny persiste');
+    assert(!('status' in repaired), 'Campo legado status removido');
+    assert(!('criado_em' in repaired), 'Campo legado criado_em removido');
+    assert(!('firebase_vinculado' in repaired), 'Campo legado firebase_vinculado removido');
+    assertEqual(repaired.ativo, true, 'Campo ativo normalizado para true');
+    assertEqual(repaired.firebase_uid, 'kfq2gYXNH0gqMM9pnRwpzNypRfr1', 'UID vinculado');
+    assert(hasTimestampField(repaired, 'createdAt'), 'createdAt reparado para Timestamp de servidor');
+
+    const firstCreatedAt = repaired.createdAt;
+    // Segundo login com master_lock e auth_uid_index já existentes não deve sobrescrever createdAt
+    const relogin = await client.getMe({ registrar_login: true });
+    assertEqual(relogin.usuario.id, 'usr_master_viny', 'Re-login mantém vínculo');
+    const afterRelogin = await store.getDoc<Record<string, unknown>>('usuarios', 'usr_master_viny');
+    assertEqual(afterRelogin?.createdAt, firstCreatedAt, 'createdAt preservado imutável após reparo');
   });
 
   // Garante export de AuthUsuario usado sem aviso TS unused

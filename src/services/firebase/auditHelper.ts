@@ -1,5 +1,5 @@
 import { resolveEffectivePermissions } from '../../lib/odyssey/users';
-import { cleanText, generateId, sha256Hex } from './helpers';
+import { MASTER_OWNER_EMAIL, cleanText, generateId, normalizeEmail, sha256Hex } from './helpers';
 import {
   OdysseyServiceError,
   checkPermissionOnUser,
@@ -34,7 +34,7 @@ export async function requireAuthenticatedActor(
   }
   let user = auth.usuario ?? null;
   if (!user) {
-    const emailNorm = auth.email.trim().toLowerCase();
+    const emailNorm = normalizeEmail(auth.email);
     const idx = await store.getDoc<{ id_usuario?: string }>(
       'auth_uid_index',
       auth.uid
@@ -49,8 +49,14 @@ export async function requireAuthenticatedActor(
       });
       userDoc = byEmail[0] ?? null;
     }
-    if (userDoc && userDoc.ativo) {
+    if (userDoc && userDoc.ativo && normalizeEmail(userDoc.email) === emailNorm) {
       const perfil = userDoc.perfil as PerfilUsuario;
+      if (perfil === 'PROPRIETARIO_MASTER' && emailNorm !== MASTER_OWNER_EMAIL) {
+        throw new OdysseyServiceError(
+          'MASTER_PROTEGIDO',
+          'Perfil Proprietário Master restrito exclusivamente à conta oficial.'
+        );
+      }
       user = {
         id: String(userDoc.id),
         nome_completo: String(userDoc.nome_completo || ''),

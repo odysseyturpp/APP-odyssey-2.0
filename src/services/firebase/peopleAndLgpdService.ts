@@ -218,9 +218,7 @@ export async function salvarCliente(
       : existing?.status || 'ATIVO';
 
   const nowTs = store.serverTimestampValue();
-  const docData: Record<string, unknown> = {
-    id,
-    codigo_cliente: codigo,
+  const baseFields: Record<string, unknown> = {
     nome_completo: nome.slice(0, 160),
     cpf_mascarado: cpfMasked,
     data_nascimento: cleanText(payload.data_nascimento, 24) || existing?.data_nascimento || '',
@@ -244,11 +242,26 @@ export async function salvarCliente(
     anonimizado: existing?.anonimizado ?? false,
     observacoes: cleanText(payload.observacoes ?? existing?.observacoes, 1000),
     status,
-    createdAt: existing?.createdAt || nowTs,
     updatedAt: nowTs,
   };
 
-  await store.setDoc('clientes', id, docData);
+  const docData: Record<string, unknown> = {
+    id,
+    codigo_cliente: codigo,
+    ...baseFields,
+    createdAt: existing?.createdAt || nowTs,
+  };
+
+  if (existing) {
+    await store.updateDoc('clientes', id, baseFields);
+  } else {
+    await store.setDoc('clientes', id, {
+      id,
+      codigo_cliente: codigo,
+      ...baseFields,
+      createdAt: nowTs,
+    });
+  }
 
   let savedSens: ClienteSensivelDoc | null = null;
   if (cpfRaw) {
@@ -411,8 +424,7 @@ export async function salvarPassageiro(
         : existing?.papel_vinculo || 'PROPRIO';
 
   const nowTs = store.serverTimestampValue();
-  const paxDoc: Record<string, unknown> = {
-    id,
+  const paxMutableFields: Record<string, unknown> = {
     id_cliente: idClientePessoa,
     id_responsavel_financeiro: idResponsavel,
     papel_vinculo: papelVinculo,
@@ -445,11 +457,23 @@ export async function salvarPassageiro(
     consentimento_marketing:
       payload.consentimento_marketing ?? existing?.consentimento_marketing ?? false,
     status: payload.status === 'INATIVO' ? 'INATIVO' : existing?.status || 'ATIVO',
-    createdAt: existing?.createdAt || nowTs,
     updatedAt: nowTs,
   };
+  const paxDoc: Record<string, unknown> = {
+    id,
+    ...paxMutableFields,
+    createdAt: existing?.createdAt || nowTs,
+  };
 
-  await store.setDoc('passageiros', id, paxDoc);
+  if (existing) {
+    await store.updateDoc('passageiros', id, paxMutableFields);
+  } else {
+    await store.setDoc('passageiros', id, {
+      id,
+      ...paxMutableFields,
+      createdAt: nowTs,
+    });
+  }
 
   // Sincroniza registro de dependente quando vinculado a um responsável distinto
   if (idResponsavel && idResponsavel !== idClientePessoa) {
@@ -457,9 +481,7 @@ export async function salvarPassageiro(
     const depExisting = await store.getDoc<DependenteDoc>('dependentes', depId);
     const parentExists = await store.getDoc<ClienteDoc>('clientes', idResponsavel);
     if (parentExists) {
-      await store.setDoc('dependentes', depId, {
-        id: depId,
-        id_cliente_titular: idResponsavel,
+      const depMutableFields: Record<string, unknown> = {
         id_passageiro: id,
         nome_completo: nome.slice(0, 160),
         parentesco: depExisting?.parentesco || 'DEPENDENTE',
@@ -468,9 +490,18 @@ export async function salvarPassageiro(
         documento_tipo: docTipo,
         documento_mascarado: docMasked,
         status: paxDoc.status,
-        createdAt: depExisting?.createdAt || nowTs,
         updatedAt: nowTs,
-      });
+      };
+      if (depExisting) {
+        await store.updateDoc('dependentes', depId, depMutableFields);
+      } else {
+        await store.setDoc('dependentes', depId, {
+          id: depId,
+          id_cliente_titular: idResponsavel,
+          ...depMutableFields,
+          createdAt: nowTs,
+        });
+      }
     }
   }
 

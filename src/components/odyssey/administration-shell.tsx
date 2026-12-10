@@ -9,6 +9,7 @@ import {
   ChevronDown,
   ChevronRight,
   CircleHelp,
+  Compass,
   FileSpreadsheet,
   Handshake,
   LayoutDashboard,
@@ -36,6 +37,7 @@ import {
   type Excursion,
   type SectionPath,
 } from '../../lib/odyssey/data';
+import { formatPerfil } from '../../lib/odyssey/users';
 import { hasAnyPermission } from '../../services/odysseyClient';
 import type { AlertaOperacional, AuthUsuario } from '../../types/odyssey';
 import { Button } from '../ui/button';
@@ -57,6 +59,7 @@ import { EventDetails } from './event-details';
 const navItems = [
   { path: '/', icon: LayoutDashboard, group: 'PRINCIPAL' },
   { path: '/excursoes', icon: Bus },
+  { path: '/passeios', icon: Compass },
   { path: '/produtos', icon: PackageSearch },
   { path: '/clientes', icon: UserRound },
   { path: '/crm', icon: Handshake, group: 'COMERCIAL' },
@@ -109,23 +112,6 @@ function getInitials(nameOrEmail: string): string {
     return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
   }
   return nameOrEmail.slice(0, 2).toUpperCase() || 'OT';
-}
-
-function formatPerfil(perfil: AuthUsuario['perfil']): string {
-  switch (perfil) {
-    case 'PROPRIETARIO_MASTER':
-      return 'Proprietário Master';
-    case 'ADMINISTRADOR':
-      return 'Administrador';
-    case 'SOCIO':
-      return 'Sócio';
-    case 'FINANCEIRO':
-      return 'Financeiro';
-    case 'OPERACIONAL':
-      return 'Operacional';
-    case 'CONSULTA':
-      return 'Consulta';
-  }
 }
 
 export function AdministrationShell({

@@ -85,6 +85,8 @@ const dirtyDozenPayloads: DirtyDozenCase[] = [
     expectedOutcome: 'PERMISSION_DENIED',
     assertRuleProtection: (rules) => {
       assert.match(rules, /match \/auth_uid_index\/\{uid\}[\s\S]*email == authEmailLower\(\)/);
+      assert.match(rules, /match \/sistema_bootstrap\/\{lockId\}[\s\S]*lockId == 'master_lock'[\s\S]*allow update, delete: if false;/);
+      assert.match(rules, /existsAfter\(\/databases\/\$\(database\)\/documents\/sistema_bootstrap\/master_lock\)/);
     },
   },
   {
@@ -204,6 +206,21 @@ for (const collectionPath of blueprintPaths) {
 for (const dd of dirtyDozenPayloads) {
   dd.assertRuleProtection(rulesContent);
 }
+
+// 3. Verify updated Fases 3-5 schema fields and permissions in firestore.rules
+assert.match(rulesContent, /function isOptMapList\(/);
+assert.match(rulesContent, /isOptMapList\(data, 'cidades_roteiro', 20\)/);
+assert.match(rulesContent, /isOptStr\(data, 'id_servico_catalogo', 128\)/);
+assert.match(rulesContent, /isOptStr\(data, 'grupo_categoria', 40\)/);
+assert.match(rulesContent, /isOptBool\(data, 'combustivel_incluso'\)/);
+assert.match(rulesContent, /isOptIntNonNeg\(data, 'qtd_pessoas'\)/);
+assert.match(rulesContent, /isOptIntNonNeg\(data, 'qtd_noites'\)/);
+assert.match(rulesContent, /isOptIntNonNeg\(data, 'valor_realizado_centavos'\)/);
+assert.match(rulesContent, /isOptMapList\(data, 'passeios_inclusos', 40\)/);
+assert.match(rulesContent, /match \/produtos\/\{produtoId\}[\s\S]*allow delete: if isValidId\(produtoId\) && canWriteSales\(\);/);
+assert.match(rulesContent, /function isValidServicoCatalogo\(data\)[\s\S]*duracao_horas[\s\S]*inclui_transporte/);
+assert.match(rulesContent, /match \/usuarios\/\{usuarioId\}[\s\S]*allow update:[\s\S]*isValidUsuario\(incoming\(\)\)[\s\S]*existing\(\)\.createdAt is timestamp[\s\S]*!isValidUsuario\(existing\(\)\)/);
+assert.match(rulesContent, /match \/auth_uid_index\/\{uid\}[\s\S]*allow update:[\s\S]*isValidAuthUidIndex\(incoming\(\)\)/);
 
 console.log(
   `OK: ${blueprintPaths.length} coleções do blueprint protegidas e ${dirtyDozenPayloads.length}/12 vetores Dirty Dozen validados em ${path.basename(rulesPath)}.`

@@ -23,11 +23,13 @@ import type {
   ExcursaoRegistro,
   FornecedorRegistro,
   PassageiroRegistro,
+  PasseioCatalogoRegistro,
   ProdutoPacoteRegistro,
   VendaIntermediadaDetalheResponse,
   VendaIntermediadaRegistro,
 } from '../../types/odyssey';
 import { Button } from '../ui/button';
+import { CurrencyInput } from '../ui/currency-input';
 import {
   Dialog,
   DialogContent,
@@ -87,6 +89,7 @@ export function SalesReservationsModule({
   const [passageiros, setPassageiros] = useState<PassageiroRegistro[]>([]);
   const [fornecedores, setFornecedores] = useState<FornecedorRegistro[]>([]);
   const [produtos, setProdutos] = useState<ProdutoPacoteRegistro[]>([]);
+  const [passeiosCatalogo, setPasseiosCatalogo] = useState<PasseioCatalogoRegistro[]>([]);
   const [excursoes, setExcursoes] = useState<ExcursaoRegistro[]>([]);
 
   // Tab A: Vendas Intermediadas
@@ -136,6 +139,9 @@ export function SalesReservationsModule({
   const [resCanal, setResCanal] = useState('WHATSAPP');
   const [resSinalDue, setResSinalDue] = useState('');
   const [resSinalValor, setResSinalValor] = useState(0);
+  const [resPasseiosAdicionais, setResPasseiosAdicionais] = useState<
+    Array<{ id: string; titulo: string; valor_referencia?: number }>
+  >([]);
   const [resSaving, setResSaving] = useState(false);
   const [resErr, setResErr] = useState<string | null>(null);
 
@@ -164,6 +170,7 @@ export function SalesReservationsModule({
         fornRows,
         prodRows,
         excRows,
+        passeioRows,
       ] = await Promise.all([
         canReadVendas ? odysseyClient.listarVendasIntermediadas() : Promise.resolve([]),
         canReadReservas
@@ -186,6 +193,9 @@ export function SalesReservationsModule({
         hasPermission(user, 'excursoes:ler')
           ? odysseyClient.listarExcursoes({})
           : Promise.resolve([]),
+        hasPermission(user, 'produtos:ler') || hasPermission(user, 'excursoes:ler')
+          ? odysseyClient.listarPasseios().catch(() => [])
+          : Promise.resolve([]),
       ]);
 
       setVendas(Array.isArray(vendaRows) ? vendaRows : []);
@@ -195,6 +205,9 @@ export function SalesReservationsModule({
       setFornecedores(Array.isArray(fornRows) ? fornRows : []);
       setProdutos(Array.isArray(prodRows) ? prodRows : []);
       setExcursoes(Array.isArray(excRows) ? excRows : []);
+      setPasseiosCatalogo(
+        Array.isArray(passeioRows) ? passeioRows.filter((p) => p.status === 'ATIVO') : []
+      );
 
       if (filterExcursionId && canReadReservas) {
         const wl = await odysseyClient.listarListaEspera(filterExcursionId);
@@ -215,6 +228,7 @@ export function SalesReservationsModule({
 
   const loadExcursionForWizard = async (idExc: string) => {
     setResExcursionId(idExc);
+    setResPasseiosAdicionais([]);
     setResErr(null);
     if (!idExc) {
       setResExcursionDetail(null);
@@ -337,6 +351,7 @@ export function SalesReservationsModule({
         id_cliente: resBuyerId,
         canal_venda: resCanal,
         desconto_valor: resDesconto || 0,
+        ...(resPasseiosAdicionais.length > 0 ? { passeios_adicionais: resPasseiosAdicionais } : {}),
         passageiros: resolvedTravelers,
         ...(resSinalValor > 0 && resSinalDue
           ? {
@@ -544,6 +559,7 @@ export function SalesReservationsModule({
                 setResDesconto(0);
                 setResSinalDue('');
                 setResSinalValor(0);
+                setResPasseiosAdicionais([]);
                 setResErr(null);
                 setResModalOpen(true);
                 if (activeExc) void loadExcursionForWizard(activeExc);
@@ -1016,48 +1032,41 @@ export function SalesReservationsModule({
 
               <label className="text-xs text-slate-300 space-y-1">
                 <span>Valor bruto (R$) *</span>
-                <input
-                  type="number"
-                  step="0.01"
+                <CurrencyInput
+                  allowEmpty
                   required
                   className="w-full rounded-lg border border-white/10 bg-slate-900 px-3 py-2 text-xs text-slate-100"
-                  value={vendaForm.valor_venda_bruto}
-                  onChange={(e) => setVendaForm((f) => ({ ...f, valor_venda_bruto: Number(e.target.value) }))}
+                  value={vendaForm.valor_venda_bruto || ''}
+                  onValueChange={(reais) => setVendaForm((f) => ({ ...f, valor_venda_bruto: reais }))}
                 />
               </label>
               <label className="text-xs text-slate-300 space-y-1">
                 <span>Desconto (R$)</span>
-                <input
-                  type="number"
-                  step="0.01"
-                  min={0}
+                <CurrencyInput
+                  allowEmpty
                   className="w-full rounded-lg border border-white/10 bg-slate-900 px-3 py-2 text-xs text-slate-100"
-                  value={vendaForm.desconto_valor ?? 0}
-                  onChange={(e) => setVendaForm((f) => ({ ...f, desconto_valor: Number(e.target.value) }))}
+                  value={vendaForm.desconto_valor || ''}
+                  onValueChange={(reais) => setVendaForm((f) => ({ ...f, desconto_valor: reais }))}
                 />
               </label>
               {canViewFin && (
                 <label className="text-xs text-slate-300 space-y-1">
                   <span>Custo fornecedor NET (R$)</span>
-                  <input
-                    type="number"
-                    step="0.01"
-                    min={0}
+                  <CurrencyInput
+                    allowEmpty
                     className="w-full rounded-lg border border-white/10 bg-slate-900 px-3 py-2 text-xs text-slate-100"
-                    value={vendaForm.custo_fornecedor ?? 0}
-                    onChange={(e) => setVendaForm((f) => ({ ...f, custo_fornecedor: Number(e.target.value) }))}
+                    value={vendaForm.custo_fornecedor || ''}
+                    onValueChange={(reais) => setVendaForm((f) => ({ ...f, custo_fornecedor: reais }))}
                   />
                 </label>
               )}
               <label className="text-xs text-slate-300 space-y-1">
                 <span>Entrada já recebida (R$)</span>
-                <input
-                  type="number"
-                  step="0.01"
-                  min={0}
+                <CurrencyInput
+                  allowEmpty
                   className="w-full rounded-lg border border-white/10 bg-slate-900 px-3 py-2 text-xs text-slate-100"
-                  value={vendaForm.valor_entrada_recebido ?? 0}
-                  onChange={(e) => setVendaForm((f) => ({ ...f, valor_entrada_recebido: Number(e.target.value) }))}
+                  value={vendaForm.valor_entrada_recebido || ''}
+                  onValueChange={(reais) => setVendaForm((f) => ({ ...f, valor_entrada_recebido: reais }))}
                 />
               </label>
             </div>
@@ -1440,15 +1449,14 @@ export function SalesReservationsModule({
 
                     <label className="space-y-1">
                       <span className="text-[11px] text-slate-400">Valor (R$)</span>
-                      <input
-                        type="number"
-                        step="0.01"
+                      <CurrencyInput
+                        allowEmpty
                         className="w-full rounded border border-white/10 bg-slate-900 px-2 py-1.5 text-xs"
                         value={row.valorIndividual}
-                        onChange={(e) =>
+                        onValueChange={(reais) =>
                           setResTravelers((prev) =>
                             prev.map((it, i) =>
-                              i === idx ? { ...it, valorIndividual: Number(e.target.value) } : it
+                              i === idx ? { ...it, valorIndividual: reais } : it
                             )
                           )
                         }
@@ -1458,6 +1466,86 @@ export function SalesReservationsModule({
                 </div>
               ))}
             </div>
+
+            {(() => {
+              const seenKeys = new Set<string>();
+              const opcoesPasseios: Array<{ id: string; titulo: string; valor_referencia?: number; origem: string }> = [];
+              (resExcursionDetail?.servicos || [])
+                .filter((s) => s.esta_incluido === false || Boolean(s.id_servico_catalogo))
+                .forEach((s) => {
+                  if (s.esta_incluido === true) return;
+                  const key = String(s.id_servico_catalogo || s.nome_item).trim().toLowerCase();
+                  if (!key || seenKeys.has(key)) return;
+                  seenKeys.add(key);
+                  opcoesPasseios.push({
+                    id: String(s.id_servico_catalogo || s.id),
+                    titulo: s.nome_item,
+                    valor_referencia: Number(s.valor_opcional_referencia || 0) || undefined,
+                    origem: 'Excursão',
+                  });
+                });
+              passeiosCatalogo.forEach((p) => {
+                const key = p.id.trim().toLowerCase();
+                const titleKey = p.titulo.trim().toLowerCase();
+                if (seenKeys.has(key) || seenKeys.has(titleKey)) return;
+                seenKeys.add(key);
+                opcoesPasseios.push({
+                  id: p.id,
+                  titulo: p.titulo,
+                  valor_referencia: p.preco_venda > 0 ? p.preco_venda : undefined,
+                  origem: 'Catálogo',
+                });
+              });
+              if (opcoesPasseios.length === 0) return null;
+              return (
+                <div className="space-y-1.5 border-t border-white/10 pt-3">
+                  <div className="text-xs font-semibold text-slate-200">
+                    Passeios adicionais opcionais (informativo / referência)
+                  </div>
+                  <p className="text-[11px] text-slate-400">
+                    Registrados nas observações da reserva para consulta; não alteram o valor das parcelas automaticamente.
+                  </p>
+                  <div className="grid gap-1.5 sm:grid-cols-2 max-h-32 overflow-y-auto rounded-lg border border-white/10 bg-slate-900/60 p-2">
+                    {opcoesPasseios.map((op) => {
+                      const checked = resPasseiosAdicionais.some((item) => item.id === op.id);
+                      return (
+                        <label
+                          key={op.id}
+                          className="flex items-center justify-between gap-2 rounded px-1.5 py-1 hover:bg-white/5 cursor-pointer text-[11px] text-slate-200"
+                        >
+                          <span className="flex items-center gap-2 truncate">
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={(e) => {
+                                setResPasseiosAdicionais((prev) =>
+                                  e.target.checked
+                                    ? [
+                                        ...prev.filter((item) => item.id !== op.id),
+                                        {
+                                          id: op.id,
+                                          titulo: op.titulo,
+                                          ...(op.valor_referencia ? { valor_referencia: op.valor_referencia } : {}),
+                                        },
+                                      ]
+                                    : prev.filter((item) => item.id !== op.id)
+                                );
+                              }}
+                            />
+                            <span className="truncate">{op.titulo}</span>
+                          </span>
+                          {op.valor_referencia ? (
+                            <span className="shrink-0 tabular-nums text-sky-300">
+                              {moneyExact(op.valor_referencia)}
+                            </span>
+                          ) : null}
+                        </label>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })()}
 
             <div className="grid gap-3 sm:grid-cols-4 border-t border-white/10 pt-3">
               <label className="text-xs text-slate-300 space-y-1">
@@ -1474,24 +1562,20 @@ export function SalesReservationsModule({
               </label>
               <label className="text-xs text-slate-300 space-y-1">
                 <span>Desconto (R$)</span>
-                <input
-                  type="number"
-                  step="0.01"
-                  min={0}
+                <CurrencyInput
+                  allowEmpty
                   className="w-full rounded-lg border border-white/10 bg-slate-900 px-2.5 py-2 text-xs text-slate-100"
-                  value={resDesconto}
-                  onChange={(e) => setResDesconto(Number(e.target.value))}
+                  value={resDesconto || ''}
+                  onValueChange={(reais) => setResDesconto(reais)}
                 />
               </label>
               <label className="text-xs text-slate-300 space-y-1">
                 <span>Sinal previsto (R$)</span>
-                <input
-                  type="number"
-                  step="0.01"
-                  min={0}
+                <CurrencyInput
+                  allowEmpty
                   className="w-full rounded-lg border border-white/10 bg-slate-900 px-2.5 py-2 text-xs text-slate-100"
-                  value={resSinalValor}
-                  onChange={(e) => setResSinalValor(Number(e.target.value))}
+                  value={resSinalValor || ''}
+                  onValueChange={(reais) => setResSinalValor(reais)}
                 />
               </label>
               <label className="text-xs text-slate-300 space-y-1">
@@ -1585,13 +1669,11 @@ export function SalesReservationsModule({
                       <form onSubmit={handleRegistrarPagamentoReserva} className="rounded-xl border border-sky-500/30 bg-sky-500/5 p-3 flex flex-wrap gap-2 items-end">
                         <label className="space-y-1">
                           <span>Valor recebido (R$)</span>
-                          <input
-                            type="number"
-                            step="0.01"
+                          <CurrencyInput
                             required
                             className="rounded border border-white/10 bg-slate-900 px-2.5 py-1.5"
                             value={payAmount}
-                            onChange={(e) => setPayAmount(Number(e.target.value))}
+                            onValueChange={(reais) => setPayAmount(reais)}
                           />
                         </label>
                         <label className="space-y-1">

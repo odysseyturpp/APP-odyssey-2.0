@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { moneyExact } from '../../lib/odyssey/data';
 import { formatDateBr } from '../../lib/odyssey/excursions';
+import { parsePtBrNumber } from '../../lib/odyssey/money';
 import { odysseyClient, hasPermission } from '../../services/odysseyClient';
 import type {
   AuthUsuario,
@@ -25,6 +26,7 @@ import type {
   SalvarLancamentoFinanceiroPayload,
 } from '../../types/odyssey';
 import { Button } from '../ui/button';
+import { CurrencyInput } from '../ui/currency-input';
 import {
   Dialog,
   DialogContent,
@@ -208,14 +210,18 @@ export function FinanceModule({ user, onBackToDashboard }: FinanceModuleProps) {
   const handleSaveLancamento = async (e: FormEvent) => {
     e.preventDefault();
     if (!canWriteFin || savingLanc) return;
+    const valorPrevisto = parsePtBrNumber(lancForm.valor_previsto);
+    if (!Number.isFinite(valorPrevisto) || valorPrevisto <= 0) {
+      setError('Informe um valor positivo válido para o lançamento.');
+      return;
+    }
     setSavingLanc(true);
     setError(null);
     try {
       await odysseyClient.salvarLancamentoFinanceiro({
         ...lancForm,
-        valor_previsto: Number(lancForm.valor_previsto || 0),
-        valor_realizado:
-          lancForm.status === 'LIQUIDADO' ? Number(lancForm.valor_previsto || 0) : 0,
+        valor_previsto: valorPrevisto,
+        valor_realizado: lancForm.status === 'LIQUIDADO' ? valorPrevisto : 0,
         data_liquidacao:
           lancForm.status === 'LIQUIDADO' ? new Date().toISOString().slice(0, 10) : undefined,
       });
@@ -232,12 +238,17 @@ export function FinanceModule({ user, onBackToDashboard }: FinanceModuleProps) {
   const handleConfirmLiquidar = async (e: FormEvent) => {
     e.preventDefault();
     if (!liquidarTargetId || savingLiquidar) return;
+    const valorPago = parsePtBrNumber(liquidarValor);
+    if (!Number.isFinite(valorPago) || valorPago <= 0) {
+      setError('Informe um valor positivo para liquidar o lançamento.');
+      return;
+    }
     setSavingLiquidar(true);
     setError(null);
     try {
       await odysseyClient.liquidarLancamentoFinanceiro({
         id_lancamento: liquidarTargetId,
-        valor_pago: Number(liquidarValor || 0),
+        valor_pago: valorPago,
         forma_pagamento: liquidarForma,
         data_liquidacao: new Date().toISOString().slice(0, 10),
       });
@@ -254,7 +265,7 @@ export function FinanceModule({ user, onBackToDashboard }: FinanceModuleProps) {
   const handleConfirmParcela = async (e: FormEvent) => {
     e.preventDefault();
     if (!parcelaTarget || savingParcela) return;
-    const valor = Number(parcelaValor || 0);
+    const valor = parsePtBrNumber(parcelaValor);
     if (!Number.isFinite(valor) || valor <= 0) {
       setError('Informe um valor positivo para recebimento.');
       return;
@@ -283,7 +294,7 @@ export function FinanceModule({ user, onBackToDashboard }: FinanceModuleProps) {
   const handleConfirmDespesaPay = async (e: FormEvent) => {
     e.preventDefault();
     if (!despesaPayTarget || savingDespesaPay) return;
-    const valor = Number(despesaPayValor || 0);
+    const valor = parsePtBrNumber(despesaPayValor);
     if (!Number.isFinite(valor) || valor <= 0) {
       setError('Informe um valor válido para quitação da despesa.');
       return;
@@ -311,6 +322,11 @@ export function FinanceModule({ user, onBackToDashboard }: FinanceModuleProps) {
   const handleSaveNovaDespesa = async (e: FormEvent) => {
     e.preventDefault();
     if (!novaDespExcId || !novaDespDesc.trim() || savingNovaDesp) return;
+    const valor = parsePtBrNumber(novaDespValor);
+    if (!Number.isFinite(valor) || valor <= 0) {
+      setError('Informe um valor positivo válido para a despesa.');
+      return;
+    }
     setSavingNovaDesp(true);
     setError(null);
     try {
@@ -320,7 +336,7 @@ export function FinanceModule({ user, onBackToDashboard }: FinanceModuleProps) {
         categoria: novaDespCat,
         descricao: novaDespDesc.trim(),
         data_vencimento: novaDespVenc,
-        valor_obrigacao: Number(novaDespValor || 0),
+        valor_obrigacao: valor,
       });
       setNovaDespOpen(false);
       setNovaDespDesc('');
@@ -1004,16 +1020,14 @@ export function FinanceModule({ user, onBackToDashboard }: FinanceModuleProps) {
             <div className="grid grid-cols-3 gap-3">
               <div>
                 <label className="block text-xs text-slate-300 mb-1">Valor (R$) *</label>
-                <input
-                  type="number"
-                  min={0.01}
-                  step="0.01"
+                <CurrencyInput
+                  allowEmpty
                   required
                   value={lancForm.valor_previsto || ''}
-                  onChange={(e) =>
-                    setLancForm((f) => ({ ...f, valor_previsto: Number(e.target.value) }))
+                  onValueChange={(reais) =>
+                    setLancForm((f) => ({ ...f, valor_previsto: reais }))
                   }
-                  className="w-full min-h-9 rounded-xl border border-white/10 bg-black/25 px-2.5 text-xs text-slate-100 tabular-nums"
+                  className="w-full min-h-9 rounded-xl border border-white/10 bg-black/25 px-2.5 text-xs text-slate-100"
                 />
               </div>
               <div>
@@ -1064,13 +1078,11 @@ export function FinanceModule({ user, onBackToDashboard }: FinanceModuleProps) {
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <label className="block text-xs text-slate-300 mb-1">Valor (R$)</label>
-                <input
-                  type="number"
-                  step="0.01"
+                <CurrencyInput
                   required
                   value={liquidarValor}
-                  onChange={(e) => setLiquidarValor(e.target.value)}
-                  className="w-full min-h-9 rounded-xl border border-white/10 bg-black/25 px-2.5 text-xs text-slate-100 tabular-nums"
+                  onRawStringChange={(s) => setLiquidarValor(s)}
+                  className="w-full min-h-9 rounded-xl border border-white/10 bg-black/25 px-2.5 text-xs text-slate-100"
                 />
               </div>
               <div>
@@ -1109,13 +1121,11 @@ export function FinanceModule({ user, onBackToDashboard }: FinanceModuleProps) {
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <label className="block text-xs text-slate-300 mb-1">Valor recebido (R$)</label>
-                <input
-                  type="number"
-                  step="0.01"
+                <CurrencyInput
                   required
                   value={parcelaValor}
-                  onChange={(e) => setParcelaValor(e.target.value)}
-                  className="w-full min-h-9 rounded-xl border border-white/10 bg-black/25 px-2.5 text-xs text-slate-100 tabular-nums"
+                  onRawStringChange={(s) => setParcelaValor(s)}
+                  className="w-full min-h-9 rounded-xl border border-white/10 bg-black/25 px-2.5 text-xs text-slate-100"
                 />
               </div>
               <div>
@@ -1154,13 +1164,11 @@ export function FinanceModule({ user, onBackToDashboard }: FinanceModuleProps) {
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <label className="block text-xs text-slate-300 mb-1">Valor pago (R$)</label>
-                <input
-                  type="number"
-                  step="0.01"
+                <CurrencyInput
                   required
                   value={despesaPayValor}
-                  onChange={(e) => setDespesaPayValor(e.target.value)}
-                  className="w-full min-h-9 rounded-xl border border-white/10 bg-black/25 px-2.5 text-xs text-slate-100 tabular-nums"
+                  onRawStringChange={(s) => setDespesaPayValor(s)}
+                  className="w-full min-h-9 rounded-xl border border-white/10 bg-black/25 px-2.5 text-xs text-slate-100"
                 />
               </div>
               <div>
@@ -1257,13 +1265,12 @@ export function FinanceModule({ user, onBackToDashboard }: FinanceModuleProps) {
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <label className="block text-xs text-slate-300 mb-1">Valor (R$) *</label>
-                <input
-                  type="number"
-                  step="0.01"
+                <CurrencyInput
+                  allowEmpty
                   required
                   value={novaDespValor}
-                  onChange={(e) => setNovaDespValor(e.target.value)}
-                  className="w-full min-h-9 rounded-xl border border-white/10 bg-black/25 px-2.5 text-xs text-slate-100 tabular-nums"
+                  onRawStringChange={(s) => setNovaDespValor(s)}
+                  className="w-full min-h-9 rounded-xl border border-white/10 bg-black/25 px-2.5 text-xs text-slate-100"
                 />
               </div>
               <div>

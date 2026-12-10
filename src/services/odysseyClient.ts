@@ -22,6 +22,7 @@ import {
   detalharLeadCrm,
   detalharProduto,
   detalharVendaIntermediada,
+  excluirProdutoSeguro,
   gerarRelatorioConsolidado,
   listarCotacoes,
   listarLeadsCrm,
@@ -37,6 +38,11 @@ import {
   salvarProduto,
   salvarTarefaCrm,
 } from './firebase/commercialAgencyService';
+import {
+  excluirPasseio,
+  listarPasseios,
+  salvarPasseio,
+} from './firebase/toursService';
 import {
   atualizarExcursao,
   atualizarStatusExcursao,
@@ -166,6 +172,7 @@ import type {
   SalvarLancamentoFinanceiroPayload,
   SalvarLeadCrmPayload,
   SalvarPassageiroPayload,
+  SalvarPasseioPayload,
   SalvarPontoEmbarquePayload,
   SalvarProdutoFornecedorTarifaPayload,
   SalvarProdutoPayload,
@@ -582,6 +589,22 @@ export class OdysseyClient {
 
   salvarFornecedorTarifaProduto(payload: SalvarProdutoFornecedorTarifaPayload) {
     return salvarFornecedorTarifaProduto(this.store, payload);
+  }
+
+  excluirProdutoSeguro(id_produto: string) {
+    return excluirProdutoSeguro(this.store, id_produto);
+  }
+
+  listarPasseios() {
+    return listarPasseios(this.store);
+  }
+
+  salvarPasseio(payload: SalvarPasseioPayload) {
+    return salvarPasseio(this.store, payload);
+  }
+
+  excluirPasseio(id_passeio: string) {
+    return excluirPasseio(this.store, id_passeio);
   }
 
   listarLeadsCrm() {

@@ -7,15 +7,18 @@ import { AdministrationShell } from '../src/components/odyssey/administration-sh
 import { ClientsModule } from '../src/components/odyssey/clients-module';
 import { Dashboard } from '../src/components/odyssey/dashboard';
 import { ExcursionsModule } from '../src/components/odyssey/excursions-module';
+import { ProductsModule } from '../src/components/odyssey/products-module';
 import { ReportsModule } from '../src/components/odyssey/reports-module';
 import { SalesReservationsModule } from '../src/components/odyssey/sales-reservations-module';
 import { SettingsModule } from '../src/components/odyssey/settings-module';
+import { ToursModule } from '../src/components/odyssey/tours-module';
 import { UsersModule } from '../src/components/odyssey/users-module';
 import {
   buildDiagnosticFromConfigOrError,
   executeConnectionDiagnostic,
   getDiagnosticBadgeLabel,
 } from '../src/lib/connectionDiagnostic';
+import { sectionNames } from '../src/lib/odyssey/data';
 import {
   calculateAvailableSpots,
   createDefaultExcursionFormState,
@@ -199,8 +202,22 @@ async function runTests(): Promise<void> {
         onBackToDashboard: () => {},
       })
     ),
+    renderToStaticMarkup(
+      React.createElement(ToursModule, {
+        user: masterUser,
+        onBackToDashboard: () => {},
+      })
+    ),
+    renderToStaticMarkup(
+      React.createElement(ProductsModule, {
+        user: masterUser,
+        onBackToDashboard: () => {},
+      })
+    ),
   ];
   assert(smokeViews.every((h) => h.length > 50), 'Todos os módulos renderizam em SSR sem exceções');
+  assert(sectionNames['/passeios'] === 'Passeios', 'Rota /passeios registrada no menu');
+  assert(masterNavHtml.includes('Passeios'), 'Shell exibe módulo Passeios na navegação');
   console.log('  ✓ Todos os módulos principais renderizam sem erros');
 
   // 5. Helpers RBAC, usuários, excursões e diagnóstico Firebase

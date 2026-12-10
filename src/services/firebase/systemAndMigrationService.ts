@@ -439,20 +439,31 @@ export async function restaurarBackup(
   if (modo === 'PRODUCAO') {
     const nowTs = store.serverTimestampValue();
     for (const [colName, docs] of entries) {
-      if (colName === 'auditoria') continue; // auditoria é imutável no Firestore
+      if (colName === 'auditoria' || colName === 'sistema_bootstrap') continue; // auditoria e trava master são imutáveis
       for (const docItem of docs) {
         const id = sanitizeId(String(docItem.id || ''), colName.slice(0, 4));
-        const toWrite: Record<string, unknown> = {
-          ...docItem,
-          id,
-        };
-        if ('updatedAt' in toWrite || colName !== 'fluxo_caixa') {
-          toWrite.updatedAt = nowTs;
+        const existingDoc = await store.getDoc<Record<string, unknown>>(colName, id);
+        if (existingDoc) {
+          const patch: Record<string, unknown> = { ...docItem };
+          delete patch.id;
+          delete patch.createdAt;
+          if ('updatedAt' in patch || colName !== 'fluxo_caixa') {
+            patch.updatedAt = nowTs;
+          }
+          await store.updateDoc(colName, id, patch);
+        } else {
+          const toWrite: Record<string, unknown> = {
+            ...docItem,
+            id,
+          };
+          if ('updatedAt' in toWrite || colName !== 'fluxo_caixa') {
+            toWrite.updatedAt = nowTs;
+          }
+          if ('createdAt' in toWrite || !['configuracoes', 'perfis', 'permissoes', 'categorias_financeiras', 'parcelas', 'reserva_passageiros', 'participantes', 'assentos', 'embarques', 'excursao_roteiro', 'excursao_servicos', 'pacotes', 'servicos', 'cotacao_opcoes', 'venda_passageiros', 'custos', 'alocacoes_pagamento', '_meta_contadores', 'clientes_sensivel', 'passageiros_sensivel', 'fornecedores_sensivel'].includes(colName)) {
+            toWrite.createdAt = nowTs;
+          }
+          await store.setDoc(colName, id, toWrite);
         }
-        if ('createdAt' in toWrite && !toWrite.createdAt) {
-          toWrite.createdAt = nowTs;
-        }
-        await store.setDoc(colName, id, toWrite);
         restaurados++;
       }
     }
@@ -1213,7 +1224,14 @@ async function runLegacyImportInternal(
       );
     }
     for (const w of stagedWrites) {
-      await store.setDoc(w.col, w.id, w.data);
+      if (existingIdsByCol.get(w.col)?.has(w.id)) {
+        const patch = { ...w.data };
+        delete patch.id;
+        delete patch.createdAt;
+        await store.updateDoc(w.col, w.id, patch);
+      } else {
+        await store.setDoc(w.col, w.id, w.data);
+      }
       totalGravados++;
     }
     await appendAuditRecord(store, null, actor, {

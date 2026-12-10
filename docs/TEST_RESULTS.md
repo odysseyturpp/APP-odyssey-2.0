@@ -4,7 +4,7 @@
 > - As verificações de **TypeScript (`npm run lint`)**, **build de produção Vite (`npm run build`)**, **lint estático de regras (`eslint firestore.rules`)** e **suíte estrutural das regras Firestore (`firestore.rules.test.ts`)** foram executadas diretamente sobre os arquivos reais do projeto.
 > - A suíte de domínio (`tests/firebaseDomain.test.ts`) executa os serviços reais de `src/services/firebase/*` e `OdysseyClient` sobre **`InMemoryFirestoreStore`** (com criptografia SHA-256 real via WebCrypto/Node `crypto` e simulação transacional de concorrência).
 > - A suíte de interface/cliente (`tests/firebaseUiAndClient.test.ts`) executa renderização SSR (`renderToStaticMarkup`) dos módulos React reais e varredura estática do diretório `src/`.
-> - **Limitação declarada:** fluxos interativos em navegador com **Firebase Authentication ao vivo** e transações concorrentes diretamente contra os servidores do **Cloud Firestore** devem ser validados após o primeiro acesso com `vinyalonso3@gmail.com` no projeto `big-mark-2nm8c`.
+> - **Limitação declarada:** fluxos interativos em navegador com **Firebase Authentication ao vivo** e transações concorrentes diretamente contra os servidores do **Cloud Firestore** devem ser validados após o primeiro acesso com `odysseyturpp@gmail.com` no projeto `big-mark-2nm8c`.
 
 ---
 
@@ -26,7 +26,7 @@
 ## 2. Cobertura da Suíte de Domínio (`tests/firebaseDomain.test.ts`)
 
 1. **Matemática financeira exata em centavos inteiros:** soma sem erro de ponto flutuante (`toCentavos` / `fromCentavos`), parse pt-BR (`R$ 3.490,99` → `349099`), rateio exato de parcelas (`splitCentavos`) e cálculo percentual (`calcPercentCentavos`).
-2. **Bootstrap exclusivo Master Owner, imutabilidade e RBAC granular:** provisionamento automático de `vinyalonso3@gmail.com` como `PROPRIETARIO_MASTER` (`*`), rejeição (`MASTER_PROTEGIDO`) em tentativa de rebaixamento/inativação, criação de colaboradores `OPERACIONAL` / `FINANCEIRO` e bloqueio estrito (`PERMISSAO_NEGADA`) para `OPERACIONAL` em visão financeira e auditoria.
+2. **Bootstrap exclusivo Master Owner, imutabilidade e RBAC granular:** provisionamento automático de `odysseyturpp@gmail.com` como `PROPRIETARIO_MASTER` (`*`), rejeição (`MASTER_PROTEGIDO`) em tentativa de rebaixamento/inativação, criação de colaboradores `OPERACIONAL` / `FINANCEIRO` e bloqueio estrito (`PERMISSAO_NEGADA`) para `OPERACIONAL` em visão financeira e auditoria.
 3. **Excursões, conflito de veículo e concorrência transacional de reservas/pagamentos:**
    - geração automática de assentos físicos e bloqueio administrativo de assento;
    - rejeição de sobreposição de veículo (`CONFLITO_VEICULO`);
