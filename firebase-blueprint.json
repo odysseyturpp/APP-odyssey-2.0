@@ -1,0 +1,921 @@
+{
+  "entities": {
+    "Usuario": {
+      "title": "Usuario",
+      "description": "Colaborador autorizado com perfil RBAC e controle de sessão",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "username": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "nome_completo": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "email": { "type": "string", "format": "email", "maxLength": 180 },
+        "firebase_uid": { "type": "string", "maxLength": 128 },
+        "perfil": {
+          "type": "string",
+          "enum": ["PROPRIETARIO_MASTER", "ADMINISTRADOR", "SOCIO", "FINANCEIRO", "OPERACIONAL", "CONSULTA"]
+        },
+        "permissoes": { "type": "array" },
+        "permissoes_extras": { "type": "array" },
+        "ativo": { "type": "boolean" },
+        "session_ttl_horas": { "type": "integer" },
+        "sessoes_invalidas_antes_em": { "type": "string", "maxLength": 64 },
+        "ultimo_login_em": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "username", "nome_completo", "email", "perfil", "ativo", "createdAt", "updatedAt"]
+    },
+    "AuthUidIndex": {
+      "title": "AuthUidIndex",
+      "description": "Índice seguro de vínculo entre Firebase Auth UID e documento de usuário",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "id_usuario": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "email": { "type": "string", "format": "email", "maxLength": 180 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "id_usuario", "email", "createdAt"]
+    },
+    "PerfilAcesso": {
+      "title": "PerfilAcesso",
+      "description": "Definição de perfil RBAC e suas permissões base",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "nome": { "type": "string" },
+        "descricao": { "type": "string" },
+        "permissoes": { "type": "array" },
+        "nivel_hierarquia": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "nome", "permissoes", "updatedAt"]
+    },
+    "PermissaoCatalogo": {
+      "title": "PermissaoCatalogo",
+      "description": "Catálogo oficial de permissões granulares do sistema",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "chave": { "type": "string" },
+        "modulo": { "type": "string" },
+        "descricao": { "type": "string" },
+        "restrita_financeiro_auditoria": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "chave", "modulo", "restrita_financeiro_auditoria", "updatedAt"]
+    },
+    "Cliente": {
+      "title": "Cliente",
+      "description": "Cadastro central unificado de pessoa (titular, passageiro ou lead)",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "codigo_cliente": { "type": "string" },
+        "nome_completo": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "cpf_mascarado": { "type": "string", "maxLength": 32 },
+        "rg_mascarado": { "type": "string", "maxLength": 32 },
+        "data_nascimento": { "type": "string", "maxLength": 20 },
+        "telefone_whatsapp": { "type": "string", "maxLength": 40 },
+        "email": { "type": "string", "maxLength": 180 },
+        "cidade_uf": { "type": "string", "maxLength": 100 },
+        "endereco": { "type": "string", "maxLength": 300 },
+        "observacoes": { "type": "string", "maxLength": 1000 },
+        "origem_cadastro": { "type": "string", "maxLength": 60 },
+        "eh_cliente_principal": { "type": "boolean" },
+        "eh_passageiro": { "type": "boolean" },
+        "eh_lead": { "type": "boolean" },
+        "anonimizado": { "type": "boolean" },
+        "data_anonimizacao": { "type": "string", "maxLength": 64 },
+        "status": { "type": "string", "enum": ["ATIVO", "INATIVO", "BLOQUEADO"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "nome_completo", "status", "createdAt", "updatedAt"]
+    },
+    "ClienteSensivel": {
+      "title": "ClienteSensivel",
+      "description": "Dados sensíveis isolados de clientes (LGPD) restritos a perfis autorizados",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "id_cliente": { "type": "string" },
+        "cpf_numero": { "type": "string", "maxLength": 32 },
+        "rg_numero": { "type": "string", "maxLength": 32 },
+        "observacao_sensivel_restrita": { "type": "string", "maxLength": 1000 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "id_cliente", "updatedAt"]
+    },
+    "Passageiro": {
+      "title": "Passageiro",
+      "description": "Passageiro vinculado ao cadastro central e/ou responsável financeiro",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "id_cliente": { "type": "string" },
+        "id_responsavel_financeiro": { "type": "string" },
+        "nome_completo": { "type": "string" },
+        "data_nascimento": { "type": "string" },
+        "categoria_etaria": { "type": "string", "enum": ["ADULTO", "CRIANCA", "CRIANCA_COLO", "IDOSO"] },
+        "crianca_colo": { "type": "boolean" },
+        "documento_tipo": { "type": "string" },
+        "documento_mascarado": { "type": "string" },
+        "telefone": { "type": "string" },
+        "ponto_embarque_padrao": { "type": "string" },
+        "necessidade_especial": { "type": "string" },
+        "contato_emergencia": { "type": "string" },
+        "status": { "type": "string", "enum": ["ATIVO", "INATIVO"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "nome_completo", "categoria_etaria", "crianca_colo", "status", "createdAt", "updatedAt"]
+    },
+    "PassageiroSensivel": {
+      "title": "PassageiroSensivel",
+      "description": "Documentação completa e observações médicas restritas de passageiros (ANTT/LGPD)",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "id_passageiro": { "type": "string" },
+        "documento_numero": { "type": "string" },
+        "observacao_sensivel_restrita": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "id_passageiro", "updatedAt"]
+    },
+    "Dependente": {
+      "title": "Dependente",
+      "description": "Dependente vinculado a um cliente titular",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "id_cliente_titular": { "type": "string" },
+        "id_passageiro": { "type": "string" },
+        "nome_completo": { "type": "string" },
+        "parentesco": { "type": "string" },
+        "data_nascimento": { "type": "string" },
+        "crianca_colo": { "type": "boolean" },
+        "documento_tipo": { "type": "string" },
+        "documento_mascarado": { "type": "string" },
+        "status": { "type": "string", "enum": ["ATIVO", "INATIVO"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "id_cliente_titular", "nome_completo", "status", "createdAt", "updatedAt"]
+    },
+    "Fornecedor": {
+      "title": "Fornecedor",
+      "description": "Fornecedores, viações, hotéis, companhias e receptivos",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "razao_social_ou_nome": { "type": "string" },
+        "nome_fantasia": { "type": "string" },
+        "tipo_pessoa": { "type": "string", "enum": ["PJ", "PF"] },
+        "documento_mascarado": { "type": "string" },
+        "categoria": { "type": "string" },
+        "telefone_principal": { "type": "string" },
+        "email": { "type": "string" },
+        "cidade_uf": { "type": "string" },
+        "observacoes": { "type": "string" },
+        "status": { "type": "string", "enum": ["ATIVO", "INATIVO"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "razao_social_ou_nome", "tipo_pessoa", "status", "createdAt", "updatedAt"]
+    },
+    "FornecedorSensivel": {
+      "title": "FornecedorSensivel",
+      "description": "Dados bancários, PIX e CNPJ/CPF completo de fornecedores",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "id_fornecedor": { "type": "string" },
+        "documento_numero": { "type": "string" },
+        "dados_bancarios_pix": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "id_fornecedor", "updatedAt"]
+    },
+    "Operadora": {
+      "title": "Operadora",
+      "description": "Operadoras turísticas e consolidadoras parceiras",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "id_fornecedor": { "type": "string" },
+        "nome": { "type": "string" },
+        "comissao_padrao_pct": { "type": "number" },
+        "prazo_repasse_dias": { "type": "integer" },
+        "contato_comercial": { "type": "string" },
+        "status": { "type": "string", "enum": ["ATIVO", "INATIVO"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "nome", "status", "createdAt", "updatedAt"]
+    },
+    "Veiculo": {
+      "title": "Veiculo",
+      "description": "Ônibus, vans e micro-ônibus da frota própria ou terceirizada",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "id_fornecedor": { "type": "string" },
+        "codigo_modelo": { "type": "string" },
+        "nome_identificacao": { "type": "string" },
+        "tipo_transporte": { "type": "string" },
+        "capacidade_legal_passageiros": { "type": "integer" },
+        "qtd_assentos_fisicos_passageiros": { "type": "integer" },
+        "qtd_assentos_tripulacao_cabine": { "type": "integer" },
+        "qtd_andares": { "type": "integer" },
+        "possui_ar_condicionado": { "type": "boolean" },
+        "possui_sanitario": { "type": "boolean" },
+        "possui_wifi": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["ATIVO", "MANUTENCAO", "INATIVO"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "nome_identificacao", "tipo_transporte", "capacidade_legal_passageiros", "qtd_assentos_fisicos_passageiros", "status", "createdAt", "updatedAt"]
+    },
+    "PontoEmbarque": {
+      "title": "PontoEmbarque",
+      "description": "Terminais e pontos de encontro cadastrados",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "nome_ponto": { "type": "string" },
+        "cidade": { "type": "string" },
+        "uf": { "type": "string" },
+        "endereco_completo": { "type": "string" },
+        "ponto_referencia": { "type": "string" },
+        "link_mapa": { "type": "string" },
+        "status": { "type": "string", "enum": ["ATIVO", "INATIVO"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "nome_ponto", "cidade", "uf", "status", "createdAt", "updatedAt"]
+    },
+    "Excursao": {
+      "title": "Excursao",
+      "description": "Excursão própria com capacidade, transporte e preço em centavos",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "codigo_excursao": { "type": "string" },
+        "titulo": { "type": "string" },
+        "destino": { "type": "string" },
+        "categoria": { "type": "string" },
+        "tipo_excursao": { "type": "string", "enum": ["BATE_VOLTA", "HOSPEDAGEM"] },
+        "data_saida": { "type": "string" },
+        "hora_saida": { "type": "string" },
+        "data_retorno": { "type": "string" },
+        "hora_retorno": { "type": "string" },
+        "id_veiculo": { "type": "string" },
+        "tipo_transporte": { "type": "string" },
+        "capacidade_legal_passageiros": { "type": "integer" },
+        "qtd_assentos_fisicos_passageiros": { "type": "integer" },
+        "qtd_assentos_bloqueados": { "type": "integer" },
+        "assentos_reservados_count": { "type": "integer" },
+        "preco_venda_padrao_centavos": { "type": "integer" },
+        "status": { "type": "string", "enum": ["PLANEJADA", "ABERTA", "CONFIRMADA", "EM_ANDAMENTO", "CONCLUIDA", "CANCELADA"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "codigo_excursao", "titulo", "destino", "data_saida", "capacidade_legal_passageiros", "preco_venda_padrao_centavos", "status", "createdAt", "updatedAt"]
+    },
+    "Assento": {
+      "title": "Assento",
+      "description": "Poltrona da excursão controlada transacionalmente para impedir duplicidade",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "id_excursao": { "type": "string" },
+        "numero_assento": { "type": "integer" },
+        "andar": { "type": "integer" },
+        "posicao_layout": { "type": "string" },
+        "tipo_assento": { "type": "string" },
+        "status_assento": { "type": "string", "enum": ["LIVRE", "PRE_RESERVADO", "CONFIRMADO", "BLOQUEADO"] },
+        "id_reserva_atual": { "type": "string" },
+        "id_passageiro_atual": { "type": "string" },
+        "motivo_bloqueio": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "id_excursao", "numero_assento", "status_assento", "updatedAt"]
+    },
+    "Reserva": {
+      "title": "Reserva",
+      "description": "Reserva de assentos de excursão com valores em centavos",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "codigo_reserva": { "type": "string" },
+        "id_excursao": { "type": "string" },
+        "id_cliente_titular": { "type": "string" },
+        "quantidade_assentos": { "type": "integer" },
+        "valor_total_centavos": { "type": "integer" },
+        "desconto_centavos": { "type": "integer" },
+        "valor_liquido_centavos": { "type": "integer" },
+        "valor_pago_centavos": { "type": "integer" },
+        "saldo_pendente_centavos": { "type": "integer" },
+        "status_reserva": { "type": "string", "enum": ["PRE_RESERVADA", "CONFIRMADA", "CONCLUIDA", "NO_SHOW", "CANCELADA", "EXPIRADA"] },
+        "status_financeiro": { "type": "string", "enum": ["PENDENTE", "PARCIAL", "QUITADA", "ESTORNADA"] },
+        "expira_em": { "type": "string" },
+        "chave_idempotencia": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "codigo_reserva", "id_excursao", "id_cliente_titular", "quantidade_assentos", "valor_liquido_centavos", "status_reserva", "status_financeiro", "createdAt", "updatedAt"]
+    },
+    "ReservaPassageiro": {
+      "title": "ReservaPassageiro",
+      "description": "Vínculo entre reserva, passageiro, assento e embarque",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "id_reserva": { "type": "string" },
+        "id_excursao": { "type": "string" },
+        "id_passageiro": { "type": "string" },
+        "id_assento": { "type": "string" },
+        "numero_assento": { "type": "integer" },
+        "crianca_colo": { "type": "boolean" },
+        "valor_individual_centavos": { "type": "integer" },
+        "embarcou_ida": { "type": "boolean" },
+        "retorno_ok": { "type": "boolean" },
+        "status_checkin": { "type": "string" },
+        "status": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "id_reserva", "id_excursao", "id_passageiro", "status", "updatedAt"]
+    },
+    "Participante": {
+      "title": "Participante",
+      "description": "Registro consolidado de participação de passageiro em excursão",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "id_excursao": { "type": "string" },
+        "id_reserva": { "type": "string" },
+        "id_passageiro": { "type": "string" },
+        "id_cliente": { "type": "string" },
+        "numero_assento": { "type": "integer" },
+        "status_participacao": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "id_excursao", "id_reserva", "id_passageiro", "status_participacao", "updatedAt"]
+    },
+    "ListaEspera": {
+      "title": "ListaEspera",
+      "description": "Fila de interessados quando uma excursão está lotada",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "id_excursao": { "type": "string" },
+        "id_cliente": { "type": "string" },
+        "qtd_vagas_desejadas": { "type": "integer" },
+        "prioridade": { "type": "integer" },
+        "status": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "id_excursao", "id_cliente", "qtd_vagas_desejadas", "status", "createdAt", "updatedAt"]
+    },
+    "ExcursaoRoteiro": {
+      "title": "ExcursaoRoteiro",
+      "description": "Programação dia a dia do roteiro de excursão",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "id_excursao": { "type": "string" },
+        "dia_numero": { "type": "integer" },
+        "titulo_dia": { "type": "string" },
+        "descricao_atividades": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "id_excursao", "dia_numero", "titulo_dia", "updatedAt"]
+    },
+    "ExcursaoServico": {
+      "title": "ExcursaoServico",
+      "description": "Serviços inclusos ou opcionais de uma excursão",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "id_excursao": { "type": "string" },
+        "nome_servico": { "type": "string" },
+        "incluso": { "type": "boolean" },
+        "valor_adicional_centavos": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "id_excursao", "nome_servico", "incluso", "updatedAt"]
+    },
+    "EmbarqueExcursao": {
+      "title": "EmbarqueExcursao",
+      "description": "Horários e pontos de embarque específicos da excursão",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "id_excursao": { "type": "string" },
+        "id_ponto_embarque": { "type": "string" },
+        "ordem": { "type": "integer" },
+        "horario_previsto": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "id_excursao", "id_ponto_embarque", "ordem", "updatedAt"]
+    },
+    "CategoriaFinanceira": {
+      "title": "CategoriaFinanceira",
+      "description": "Plano de contas simplificado de receitas e despesas da agência",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "nome": { "type": "string" },
+        "tipo": { "type": "string", "enum": ["RECEITA", "DESPESA"] },
+        "classificacao": { "type": "string", "enum": ["FIXO", "VARIAVEL", "AMBOS"] },
+        "ativo": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "nome", "tipo", "ativo", "updatedAt"]
+    },
+    "Pagamento": {
+      "title": "Pagamento",
+      "description": "Recebimento de cliente em centavos inteiros",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "id_origem": { "type": "string" },
+        "tipo_origem": { "type": "string", "enum": ["RESERVA", "VENDA_INTERMEDIADA"] },
+        "id_cliente": { "type": "string" },
+        "valor_centavos": { "type": "integer" },
+        "forma_pagamento": { "type": "string" },
+        "status_pagamento": { "type": "string", "enum": ["CONFIRMADO", "PENDENTE", "CANCELADO", "ESTORNADO"] },
+        "data_pagamento": { "type": "string" },
+        "chave_idempotencia": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "id_origem", "tipo_origem", "valor_centavos", "status_pagamento", "createdAt", "updatedAt"]
+    },
+    "Parcela": {
+      "title": "Parcela",
+      "description": "Parcela a receber gerada para reserva ou venda intermediada",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "id_origem": { "type": "string" },
+        "tipo_origem": { "type": "string", "enum": ["RESERVA", "VENDA_INTERMEDIADA"] },
+        "numero_parcela": { "type": "integer" },
+        "valor_parcela_centavos": { "type": "integer" },
+        "valor_pago_centavos": { "type": "integer" },
+        "data_vencimento": { "type": "string" },
+        "status_parcela": { "type": "string", "enum": ["PENDENTE", "PARCIAL", "PAGA", "ATRASADA", "CANCELADA"] },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "id_origem", "tipo_origem", "numero_parcela", "valor_parcela_centavos", "status_parcela", "updatedAt"]
+    },
+    "AlocacaoPagamento": {
+      "title": "AlocacaoPagamento",
+      "description": "Relação entre pagamento e parcela liquidada (FIFO/manual)",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "id_pagamento": { "type": "string" },
+        "id_parcela": { "type": "string" },
+        "valor_alocado_centavos": { "type": "integer" },
+        "valor_estornado_centavos": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "id_pagamento", "id_parcela", "valor_alocado_centavos", "updatedAt"]
+    },
+    "EstornoPagamento": {
+      "title": "EstornoPagamento",
+      "description": "Estorno ou devolução idempotente de pagamento",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "id_pagamento": { "type": "string" },
+        "valor_estornado_centavos": { "type": "integer" },
+        "motivo": { "type": "string" },
+        "chave_idempotencia": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "id_pagamento", "valor_estornado_centavos", "motivo", "createdAt"]
+    },
+    "Despesa": {
+      "title": "Despesa",
+      "description": "Custos operacionais e despesas fixas/variáveis em centavos",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "id_excursao": { "type": "string" },
+        "id_fornecedor": { "type": "string" },
+        "id_categoria": { "type": "string" },
+        "tipo_custo": { "type": "string", "enum": ["FIXO", "VARIAVEL"] },
+        "categoria": { "type": "string" },
+        "descricao": { "type": "string" },
+        "valor_previsto_centavos": { "type": "integer" },
+        "valor_real_centavos": { "type": "integer" },
+        "valor_pago_centavos": { "type": "integer" },
+        "status_pagamento": { "type": "string", "enum": ["PENDENTE", "PARCIAL", "PAGA", "CANCELADA"] },
+        "data_vencimento": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "categoria", "descricao", "valor_real_centavos", "status_pagamento", "createdAt", "updatedAt"]
+    },
+    "PagamentoDespesa": {
+      "title": "PagamentoDespesa",
+      "description": "Baixa financeira de pagamento de despesa",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "id_despesa": { "type": "string" },
+        "valor_centavos": { "type": "integer" },
+        "data_pagamento": { "type": "string" },
+        "forma_pagamento": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "id_despesa", "valor_centavos", "data_pagamento", "createdAt"]
+    },
+    "CustoExcursao": {
+      "title": "CustoExcursao",
+      "description": "Custo planejado para cálculo de ponto de equilíbrio de excursão",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "id_excursao": { "type": "string" },
+        "categoria": { "type": "string" },
+        "tipo_custo": { "type": "string", "enum": ["FIXO", "VARIAVEL"] },
+        "descricao": { "type": "string" },
+        "valor_centavos": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "id_excursao", "categoria", "tipo_custo", "valor_centavos", "updatedAt"]
+    },
+    "Receita": {
+      "title": "Receita",
+      "description": "Receita consolidada ou avulsa da agência em centavos",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "id_origem": { "type": "string" },
+        "tipo_origem": { "type": "string" },
+        "id_excursao": { "type": "string" },
+        "id_cliente": { "type": "string" },
+        "id_categoria": { "type": "string" },
+        "descricao": { "type": "string" },
+        "valor_centavos": { "type": "integer" },
+        "valor_recebido_centavos": { "type": "integer" },
+        "status": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "descricao", "valor_centavos", "status", "createdAt", "updatedAt"]
+    },
+    "FluxoCaixa": {
+      "title": "FluxoCaixa",
+      "description": "Movimento de fluxo de caixa realizado e previsto em centavos",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "tipo": { "type": "string", "enum": ["ENTRADA", "SAIDA"] },
+        "origem": { "type": "string" },
+        "id_origem": { "type": "string" },
+        "id_excursao": { "type": "string" },
+        "descricao": { "type": "string" },
+        "valor_centavos": { "type": "integer" },
+        "data_movimento": { "type": "string" },
+        "status": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "tipo", "descricao", "valor_centavos", "data_movimento", "createdAt"]
+    },
+    "LancamentoFinanceiro": {
+      "title": "LancamentoFinanceiro",
+      "description": "Título consolidado a receber ou pagar da agência",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "tipo": { "type": "string", "enum": ["RECEBER", "PAGAR"] },
+        "origem": { "type": "string" },
+        "id_origem": { "type": "string" },
+        "id_excursao": { "type": "string" },
+        "id_cliente": { "type": "string" },
+        "id_fornecedor": { "type": "string" },
+        "categoria": { "type": "string" },
+        "descricao": { "type": "string" },
+        "valor_centavos": { "type": "integer" },
+        "valor_liquidado_centavos": { "type": "integer" },
+        "data_competencia": { "type": "string" },
+        "data_vencimento": { "type": "string" },
+        "status": { "type": "string", "enum": ["ABERTO", "PARCIAL", "LIQUIDADO", "CANCELADO"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "tipo", "origem", "descricao", "valor_centavos", "status", "createdAt", "updatedAt"]
+    },
+    "SimulacaoOcupacao": {
+      "title": "SimulacaoOcupacao",
+      "description": "Cenário simulado de ocupação e ponto de equilíbrio",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "id_excursao": { "type": "string" },
+        "nome_simulacao": { "type": "string" },
+        "taxa_ocupacao_pct": { "type": "number" },
+        "passageiros_pagantes": { "type": "integer" },
+        "receita_estimada_centavos": { "type": "integer" },
+        "custo_estimado_centavos": { "type": "integer" },
+        "lucro_estimado_centavos": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "id_excursao", "nome_simulacao", "passageiros_pagantes", "receita_estimada_centavos", "custo_estimado_centavos", "lucro_estimado_centavos", "createdAt"]
+    },
+    "Produto": {
+      "title": "Produto",
+      "description": "Catálogo de produtos e pacotes de agência",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "codigo_produto": { "type": "string" },
+        "titulo": { "type": "string" },
+        "categoria": { "type": "string" },
+        "destino": { "type": "string" },
+        "duracao_dias": { "type": "integer" },
+        "duracao_noites": { "type": "integer" },
+        "preco_referencia_venda_centavos": { "type": "integer" },
+        "custo_referencia_fornecedor_centavos": { "type": "integer" },
+        "id_fornecedor_principal": { "type": "string" },
+        "status": { "type": "string", "enum": ["ATIVO", "INATIVO"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "codigo_produto", "titulo", "destino", "preco_referencia_venda_centavos", "status", "createdAt", "updatedAt"]
+    },
+    "Pacote": {
+      "title": "Pacote",
+      "description": "Tarifas de fornecedores e variações comerciais de pacotes",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "id_produto": { "type": "string" },
+        "id_fornecedor": { "type": "string" },
+        "titulo_tarifa": { "type": "string" },
+        "custo_neto_centavos": { "type": "integer" },
+        "preco_sugerido_centavos": { "type": "integer" },
+        "eh_principal": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "id_produto", "id_fornecedor", "titulo_tarifa", "preco_sugerido_centavos", "updatedAt"]
+    },
+    "ServicoCatalogo": {
+      "title": "ServicoCatalogo",
+      "description": "Serviços avulsos comercializados pela agência (seguros, passeios, transfers)",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "titulo": { "type": "string" },
+        "categoria": { "type": "string" },
+        "id_fornecedor": { "type": "string" },
+        "preco_venda_centavos": { "type": "integer" },
+        "custo_neto_centavos": { "type": "integer" },
+        "status": { "type": "string", "enum": ["ATIVO", "INATIVO"] },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "titulo", "preco_venda_centavos", "status", "updatedAt"]
+    },
+    "CrmLead": {
+      "title": "CrmLead",
+      "description": "Oportunidade no funil CRM vinculada ao cadastro central de pessoa",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "codigo_oportunidade": { "type": "string" },
+        "id_cliente": { "type": "string" },
+        "titulo_oportunidade": { "type": "string" },
+        "etapa_funil": { "type": "string", "enum": ["NOVO_CONTATO", "ATENDIMENTO", "COTACAO_ENVIADA", "NEGOCIACAO", "FECHADO_GANHO", "FECHADO_PERDIDO"] },
+        "valor_estimado_centavos": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "codigo_oportunidade", "id_cliente", "titulo_oportunidade", "etapa_funil", "createdAt", "updatedAt"]
+    },
+    "CrmInteracao": {
+      "title": "CrmInteracao",
+      "description": "Registro de atendimento em oportunidade CRM",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "id_lead": { "type": "string" },
+        "tipo_interacao": { "type": "string" },
+        "resumo": { "type": "string" },
+        "data_hora": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "id_lead", "tipo_interacao", "resumo", "createdAt"]
+    },
+    "CrmTarefa": {
+      "title": "CrmTarefa",
+      "description": "Tarefa e follow-up comercial",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "id_lead": { "type": "string" },
+        "titulo": { "type": "string" },
+        "data_vencimento": { "type": "string" },
+        "prioridade": { "type": "string" },
+        "concluida": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "titulo", "concluida", "createdAt", "updatedAt"]
+    },
+    "Cotacao": {
+      "title": "Cotacao",
+      "description": "Proposta comercial com múltiplas opções comparativas",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "codigo_cotacao": { "type": "string" },
+        "id_cliente": { "type": "string" },
+        "id_lead": { "type": "string" },
+        "titulo": { "type": "string" },
+        "destino": { "type": "string" },
+        "status": { "type": "string", "enum": ["RASCUNHO", "ENVIADA", "EM_CONVERSAO", "CONVERTIDA", "EXPIRADA", "CANCELADA"] },
+        "id_venda_convertida": { "type": "string" },
+        "chave_idempotencia_conversao": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "codigo_cotacao", "id_cliente", "titulo", "destino", "status", "createdAt", "updatedAt"]
+    },
+    "CotacaoOpcao": {
+      "title": "CotacaoOpcao",
+      "description": "Opção comparativa vinculada a uma cotação",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "id_cotacao": { "type": "string" },
+        "titulo_opcao": { "type": "string" },
+        "custo_fornecedor_centavos": { "type": "integer" },
+        "taxa_adicional_centavos": { "type": "integer" },
+        "valor_venda_total_centavos": { "type": "integer" },
+        "comissao_agencia_centavos": { "type": "integer" },
+        "selecionada": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "id_cotacao", "titulo_opcao", "valor_venda_total_centavos", "updatedAt"]
+    },
+    "VendaIntermediada": {
+      "title": "VendaIntermediada",
+      "description": "Venda intermediada ou de pacote fechado com comissão e repasse",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "codigo_venda": { "type": "string" },
+        "id_cliente_comprador": { "type": "string" },
+        "id_fornecedor": { "type": "string" },
+        "titulo_pacote": { "type": "string" },
+        "destino": { "type": "string" },
+        "valor_venda_bruto_centavos": { "type": "integer" },
+        "desconto_centavos": { "type": "integer" },
+        "valor_venda_liquido_centavos": { "type": "integer" },
+        "custo_fornecedor_centavos": { "type": "integer" },
+        "comissao_agencia_centavos": { "type": "integer" },
+        "valor_recebido_cliente_centavos": { "type": "integer" },
+        "saldo_receber_cliente_centavos": { "type": "integer" },
+        "valor_repassado_fornecedor_centavos": { "type": "integer" },
+        "status": { "type": "string", "enum": ["AGUARDANDO_EMISSAO", "EMITIDA", "CONCLUIDA", "CANCELADA"] },
+        "chave_idempotencia": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "codigo_venda", "id_cliente_comprador", "titulo_pacote", "valor_venda_liquido_centavos", "status", "createdAt", "updatedAt"]
+    },
+    "VendaPassageiro": {
+      "title": "VendaPassageiro",
+      "description": "Passageiro vinculado a uma venda intermediada",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "id_venda": { "type": "string" },
+        "id_cliente": { "type": "string" },
+        "nome_passageiro": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "id_venda", "id_cliente", "nome_passageiro", "updatedAt"]
+    },
+    "Configuracao": {
+      "title": "Configuracao",
+      "description": "Parâmetros globais de operação da Odyssey Tur",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "chave": { "type": "string" },
+        "valor": { "type": "string" },
+        "descricao": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "chave", "valor", "updatedAt"]
+    },
+    "Auditoria": {
+      "title": "Auditoria",
+      "description": "Trilha imutável (append-only) de alterações com encadeamento de hash",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "usuario_id": { "type": "string" },
+        "usuario_email": { "type": "string" },
+        "acao": { "type": "string" },
+        "aba_entidade": { "type": "string" },
+        "id_entidade": { "type": "string" },
+        "motivo": { "type": "string" },
+        "dados_antes": { "type": "string" },
+        "dados_depois": { "type": "string" },
+        "hash_anterior": { "type": "string" },
+        "hash_atual": { "type": "string" },
+        "data_hora": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "usuario_id", "acao", "aba_entidade", "id_entidade", "data_hora", "createdAt"]
+    },
+    "Notificacao": {
+      "title": "Notificacao",
+      "description": "Alertas e notificações operacionais da equipe",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "tipo": { "type": "string" },
+        "titulo": { "type": "string" },
+        "mensagem": { "type": "string" },
+        "severidade": { "type": "string", "enum": ["INFO", "ALTA", "MEDIA", "BAIXA", "CRITICA"] },
+        "destino_rota": { "type": "string" },
+        "lida": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "tipo", "titulo", "severidade", "lida", "createdAt", "updatedAt"]
+    },
+    "MetaContador": {
+      "title": "MetaContador",
+      "description": "Contador sequencial atômico para códigos comerciais",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "proximo_numero": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "proximo_numero", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/usuarios/{usuarioId}": { "schema": { "$ref": "#/entities/Usuario" }, "description": "Usuários e controle RBAC" },
+    "/auth_uid_index/{uid}": { "schema": { "$ref": "#/entities/AuthUidIndex" }, "description": "Vínculo seguro UID → usuário" },
+    "/perfis/{perfilId}": { "schema": { "$ref": "#/entities/PerfilAcesso" }, "description": "Perfis de acesso RBAC" },
+    "/permissoes/{permissaoId}": { "schema": { "$ref": "#/entities/PermissaoCatalogo" }, "description": "Permissões granulares do sistema" },
+    "/clientes/{clienteId}": { "schema": { "$ref": "#/entities/Cliente" }, "description": "Cadastro central de pessoas e clientes" },
+    "/clientes_sensivel/{clienteId}": { "schema": { "$ref": "#/entities/ClienteSensivel" }, "description": "PII sensível isolado de clientes (LGPD)" },
+    "/passageiros/{passageiroId}": { "schema": { "$ref": "#/entities/Passageiro" }, "description": "Passageiros vinculados a clientes" },
+    "/passageiros_sensivel/{passageiroId}": { "schema": { "$ref": "#/entities/PassageiroSensivel" }, "description": "Documentação completa e dados sensíveis de passageiros" },
+    "/dependentes/{dependenteId}": { "schema": { "$ref": "#/entities/Dependente" }, "description": "Dependentes de titulares" },
+    "/fornecedores/{fornecedorId}": { "schema": { "$ref": "#/entities/Fornecedor" }, "description": "Fornecedores e parceiros" },
+    "/fornecedores_sensivel/{fornecedorId}": { "schema": { "$ref": "#/entities/FornecedorSensivel" }, "description": "Dados bancários/PIX de fornecedores" },
+    "/operadoras/{operadoraId}": { "schema": { "$ref": "#/entities/Operadora" }, "description": "Operadoras turísticas parceiras" },
+    "/veiculos/{veiculoId}": { "schema": { "$ref": "#/entities/Veiculo" }, "description": "Frota de ônibus, vans e veículos" },
+    "/pontos_embarque/{pontoId}": { "schema": { "$ref": "#/entities/PontoEmbarque" }, "description": "Terminais e pontos de embarque" },
+    "/excursoes/{excursaoId}": { "schema": { "$ref": "#/entities/Excursao" }, "description": "Excursões próprias" },
+    "/assentos/{assentoId}": { "schema": { "$ref": "#/entities/Assento" }, "description": "Mapa de assentos com controle transacional" },
+    "/reservas/{reservaId}": { "schema": { "$ref": "#/entities/Reserva" }, "description": "Reservas de excursões" },
+    "/reserva_passageiros/{itemId}": { "schema": { "$ref": "#/entities/ReservaPassageiro" }, "description": "Vínculo passageiro-assento-check-in" },
+    "/participantes/{participanteId}": { "schema": { "$ref": "#/entities/Participante" }, "description": "Histórico consolidado de participantes em excursões" },
+    "/lista_espera/{itemId}": { "schema": { "$ref": "#/entities/ListaEspera" }, "description": "Lista de espera de excursões" },
+    "/excursao_roteiro/{itemId}": { "schema": { "$ref": "#/entities/ExcursaoRoteiro" }, "description": "Roteiro dia a dia de excursões" },
+    "/excursao_servicos/{itemId}": { "schema": { "$ref": "#/entities/ExcursaoServico" }, "description": "Serviços inclusos/opcionais das excursões" },
+    "/embarques/{itemId}": { "schema": { "$ref": "#/entities/EmbarqueExcursao" }, "description": "Pontos de embarque de cada excursão" },
+    "/categorias_financeiras/{categoriaId}": { "schema": { "$ref": "#/entities/CategoriaFinanceira" }, "description": "Categorias financeiras" },
+    "/pagamentos/{pagamentoId}": { "schema": { "$ref": "#/entities/Pagamento" }, "description": "Pagamentos recebidos em centavos" },
+    "/parcelas/{parcelaId}": { "schema": { "$ref": "#/entities/Parcela" }, "description": "Parcelas a receber em centavos" },
+    "/alocacoes_pagamento/{alocacaoId}": { "schema": { "$ref": "#/entities/AlocacaoPagamento" }, "description": "Alocações pagamento x parcela" },
+    "/estornos_pagamentos/{estornoId}": { "schema": { "$ref": "#/entities/EstornoPagamento" }, "description": "Estornos de pagamentos" },
+    "/despesas/{despesaId}": { "schema": { "$ref": "#/entities/Despesa" }, "description": "Despesas fixas e variáveis em centavos" },
+    "/pagamentos_despesas/{pagamentoId}": { "schema": { "$ref": "#/entities/PagamentoDespesa" }, "description": "Baixas de pagamento de despesas" },
+    "/custos/{custoId}": { "schema": { "$ref": "#/entities/CustoExcursao" }, "description": "Custos planejados de excursão" },
+    "/receitas/{receitaId}": { "schema": { "$ref": "#/entities/Receita" }, "description": "Receitas da agência" },
+    "/fluxo_caixa/{movimentoId}": { "schema": { "$ref": "#/entities/FluxoCaixa" }, "description": "Movimentos de fluxo de caixa" },
+    "/lancamentos_financeiros/{lancamentoId}": { "schema": { "$ref": "#/entities/LancamentoFinanceiro" }, "description": "Lançamentos a receber e a pagar" },
+    "/simulacoes_ocupacao/{simulacaoId}": { "schema": { "$ref": "#/entities/SimulacaoOcupacao" }, "description": "Simulações de ocupação e rentabilidade" },
+    "/produtos/{produtoId}": { "schema": { "$ref": "#/entities/Produto" }, "description": "Catálogo de produtos e pacotes" },
+    "/pacotes/{pacoteId}": { "schema": { "$ref": "#/entities/Pacote" }, "description": "Tarifas de pacotes por operadora" },
+    "/servicos/{servicoId}": { "schema": { "$ref": "#/entities/ServicoCatalogo" }, "description": "Serviços avulsos do catálogo" },
+    "/crm_leads/{leadId}": { "schema": { "$ref": "#/entities/CrmLead" }, "description": "Pipeline de oportunidades CRM" },
+    "/crm_interacoes/{interacaoId}": { "schema": { "$ref": "#/entities/CrmInteracao" }, "description": "Interações comerciais de leads" },
+    "/crm_tarefas/{tarefaId}": { "schema": { "$ref": "#/entities/CrmTarefa" }, "description": "Tarefas e follow-ups CRM" },
+    "/cotacoes/{cotacaoId}": { "schema": { "$ref": "#/entities/Cotacao" }, "description": "Cotações comerciais" },
+    "/cotacao_opcoes/{opcaoId}": { "schema": { "$ref": "#/entities/CotacaoOpcao" }, "description": "Opções comparativas das cotações" },
+    "/vendas/{vendaId}": { "schema": { "$ref": "#/entities/VendaIntermediada" }, "description": "Vendas intermediadas e de pacotes" },
+    "/venda_passageiros/{itemId}": { "schema": { "$ref": "#/entities/VendaPassageiro" }, "description": "Viajantes das vendas intermediadas" },
+    "/configuracoes/{configId}": { "schema": { "$ref": "#/entities/Configuracao" }, "description": "Configurações globais" },
+    "/auditoria/{auditId}": { "schema": { "$ref": "#/entities/Auditoria" }, "description": "Trilha imutável de auditoria" },
+    "/notificacoes/{notificacaoId}": { "schema": { "$ref": "#/entities/Notificacao" }, "description": "Notificações e alertas internos" },
+    "/_meta_contadores/{contadorId}": { "schema": { "$ref": "#/entities/MetaContador" }, "description": "Contadores sequenciais transacionais" }
+  }
+}

@@ -1,0 +1,2220 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // =========================================================================
+    // 1. Global Safety Net (Default Deny)
+    // =========================================================================
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // =========================================================================
+    // 2. Global Security Primitives & RBAC Helpers
+    // =========================================================================
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isNonEmptyStr(val, maxLen) {
+      return val is string && val.size() >= 1 && val.size() <= maxLen;
+    }
+
+    function isOptStr(data, field, maxLen) {
+      return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isOptBool(data, field) {
+      return !(field in data) || (data[field] is bool);
+    }
+
+    function isOptIntNonNeg(data, field) {
+      return !(field in data) || (data[field] is int && data[field] >= 0);
+    }
+
+    function isOptIntAny(data, field) {
+      return !(field in data) || (data[field] is int);
+    }
+
+    function isOptNumberNonNeg(data, field) {
+      return !(field in data) || ((data[field] is int || data[field] is float) && data[field] >= 0);
+    }
+
+    function isOptStrList(data, field, maxLen) {
+      return !(field in data) || (
+        data[field] is list &&
+        data[field].size() <= maxLen &&
+        (data[field].size() == 0 || (data[field][0] is string && data[field][0].size() <= 100))
+      );
+    }
+
+    function isEmailVerifiedSignedIn() {
+      return request.auth != null &&
+        request.auth.token.email_verified == true &&
+        request.auth.token.email is string &&
+        request.auth.token.email.size() >= 3 &&
+        request.auth.token.email.size() <= 180;
+    }
+
+    function authEmailLower() {
+      return request.auth.token.email.lower();
+    }
+
+    function isMasterBootstrap() {
+      return isEmailVerifiedSignedIn() && authEmailLower() == 'vinyalonso3@gmail.com';
+    }
+
+    function hasUidIndex() {
+      return isEmailVerifiedSignedIn() &&
+        exists(/databases/$(database)/documents/auth_uid_index/$(request.auth.uid));
+    }
+
+    function uidIndexData() {
+      return get(/databases/$(database)/documents/auth_uid_index/$(request.auth.uid)).data;
+    }
+
+    function currentUserDoc() {
+      return get(/databases/$(database)/documents/usuarios/$(uidIndexData().id_usuario)).data;
+    }
+
+    function isActiveMember() {
+      return isMasterBootstrap() || (hasUidIndex() && currentUserDoc().ativo == true);
+    }
+
+    function currentPerfil() {
+      return isMasterBootstrap() && (!hasUidIndex() || !exists(/databases/$(database)/documents/usuarios/$(uidIndexData().id_usuario)))
+        ? 'PROPRIETARIO_MASTER'
+        : currentUserDoc().perfil;
+    }
+
+    function hasExtraPerm(perm) {
+      return hasUidIndex() &&
+        exists(/databases/$(database)/documents/usuarios/$(uidIndexData().id_usuario)) &&
+        ('permissoes' in currentUserDoc()) &&
+        (perm in currentUserDoc().permissoes || '*' in currentUserDoc().permissoes);
+    }
+
+    function isMasterOwner() {
+      return isActiveMember() && currentPerfil() == 'PROPRIETARIO_MASTER';
+    }
+
+    function isAdmin() {
+      return isActiveMember() && (currentPerfil() in ['PROPRIETARIO_MASTER', 'ADMINISTRADOR']);
+    }
+
+    function isPartnerOrAdmin() {
+      return isActiveMember() && (currentPerfil() in ['PROPRIETARIO_MASTER', 'ADMINISTRADOR', 'SOCIO']);
+    }
+
+    function canReadFinance() {
+      return isActiveMember() && (
+        currentPerfil() in ['PROPRIETARIO_MASTER', 'ADMINISTRADOR', 'SOCIO', 'FINANCEIRO']
+      );
+    }
+
+    function canWriteFinance() {
+      return isActiveMember() && (
+        currentPerfil() in ['PROPRIETARIO_MASTER', 'ADMINISTRADOR', 'SOCIO', 'FINANCEIRO']
+      );
+    }
+
+    function canWriteOperations() {
+      return isActiveMember() && (
+        currentPerfil() in ['PROPRIETARIO_MASTER', 'ADMINISTRADOR', 'SOCIO', 'OPERACIONAL']
+      );
+    }
+
+    function canWriteSales() {
+      return isActiveMember() && (
+        currentPerfil() in ['PROPRIETARIO_MASTER', 'ADMINISTRADOR', 'SOCIO', 'FINANCEIRO', 'OPERACIONAL']
+      );
+    }
+
+    function canReadFullDocs() {
+      return isActiveMember() && (
+        currentPerfil() in ['PROPRIETARIO_MASTER', 'ADMINISTRADOR', 'SOCIO', 'FINANCEIRO', 'OPERACIONAL'] ||
+        hasExtraPerm('clientes:documento_completo') ||
+        hasExtraPerm('passageiros:documento_completo')
+      );
+    }
+
+    function canReadSensitiveNotes() {
+      return isActiveMember() && (
+        currentPerfil() in ['PROPRIETARIO_MASTER', 'ADMINISTRADOR', 'SOCIO', 'OPERACIONAL'] ||
+        hasExtraPerm('passageiros:sensivel')
+      );
+    }
+
+    function canReadAudit() {
+      return isActiveMember() && (
+        currentPerfil() in ['PROPRIETARIO_MASTER', 'ADMINISTRADOR', 'SOCIO']
+      );
+    }
+
+    // =========================================================================
+    // 3. Entity Validation Blueprints (Anti-Update-Gap)
+    // =========================================================================
+    function isValidUsuario(data) {
+      return data.keys().hasAll(['id', 'username', 'nome_completo', 'email', 'perfil', 'ativo', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'id', 'username', 'nome_completo', 'email', 'firebase_uid', 'perfil',
+          'permissoes', 'permissoes_extras', 'permissoes_customizadas_json', 'ativo', 'session_ttl_horas',
+          'sessoes_invalidas_antes_em', 'ultimo_login_em', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isNonEmptyStr(data.username, 80) &&
+        isNonEmptyStr(data.nome_completo, 160) &&
+        isNonEmptyStr(data.email, 180) &&
+        isOptStr(data, 'firebase_uid', 128) &&
+        data.perfil in ['PROPRIETARIO_MASTER', 'ADMINISTRADOR', 'SOCIO', 'FINANCEIRO', 'OPERACIONAL', 'CONSULTA'] &&
+        isOptStrList(data, 'permissoes', 60) &&
+        isOptStrList(data, 'permissoes_extras', 40) &&
+        isOptStr(data, 'permissoes_customizadas_json', 2000) &&
+        data.ativo is bool &&
+        isOptIntNonNeg(data, 'session_ttl_horas') &&
+        isOptStr(data, 'sessoes_invalidas_antes_em', 64) &&
+        isOptStr(data, 'ultimo_login_em', 64) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAuthUidIndex(data) {
+      return data.keys().hasAll(['uid', 'id_usuario', 'email', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'id_usuario', 'email', 'createdAt', 'updatedAt']) &&
+        isValidId(data.uid) &&
+        isValidId(data.id_usuario) &&
+        isNonEmptyStr(data.email, 180) &&
+        data.createdAt is timestamp &&
+        (!('updatedAt' in data) || data.updatedAt is timestamp);
+    }
+
+    function isValidPerfil(data) {
+      return data.keys().hasAll(['id', 'nome', 'permissoes', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'nome', 'descricao', 'permissoes', 'nivel_hierarquia', 'updatedAt']) &&
+        isValidId(data.id) &&
+        isNonEmptyStr(data.nome, 80) &&
+        isOptStr(data, 'descricao', 300) &&
+        isOptStrList(data, 'permissoes', 60) &&
+        isOptIntNonNeg(data, 'nivel_hierarquia') &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPermissao(data) {
+      return data.keys().hasAll(['id', 'chave', 'modulo', 'restrita_financeiro_auditoria', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'chave', 'modulo', 'descricao', 'restrita_financeiro_auditoria', 'updatedAt']) &&
+        isValidId(data.id) &&
+        isNonEmptyStr(data.chave, 80) &&
+        isNonEmptyStr(data.modulo, 80) &&
+        isOptStr(data, 'descricao', 300) &&
+        data.restrita_financeiro_auditoria is bool &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidCliente(data) {
+      return data.keys().hasAll(['id', 'nome_completo', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'id', 'codigo_cliente', 'nome_completo', 'cpf_mascarado', 'rg_mascarado',
+          'data_nascimento', 'telefone_whatsapp', 'email', 'cidade_uf', 'endereco',
+          'observacoes', 'origem_cadastro', 'origem_contato', 'base_legal_tratamento',
+          'finalidade_tratamento', 'consentimento_marketing', 'eh_cliente_principal',
+          'eh_passageiro', 'eh_lead', 'anonimizado', 'data_anonimizacao', 'status',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isOptStr(data, 'codigo_cliente', 40) &&
+        isNonEmptyStr(data.nome_completo, 160) &&
+        isOptStr(data, 'cpf_mascarado', 32) &&
+        isOptStr(data, 'rg_mascarado', 32) &&
+        isOptStr(data, 'data_nascimento', 24) &&
+        isOptStr(data, 'telefone_whatsapp', 40) &&
+        isOptStr(data, 'email', 180) &&
+        isOptStr(data, 'cidade_uf', 100) &&
+        isOptStr(data, 'endereco', 300) &&
+        isOptStr(data, 'observacoes', 1000) &&
+        isOptStr(data, 'origem_cadastro', 60) &&
+        isOptStr(data, 'origem_contato', 60) &&
+        isOptStr(data, 'base_legal_tratamento', 80) &&
+        isOptStr(data, 'finalidade_tratamento', 300) &&
+        isOptBool(data, 'consentimento_marketing') &&
+        isOptBool(data, 'eh_cliente_principal') &&
+        isOptBool(data, 'eh_passageiro') &&
+        isOptBool(data, 'eh_lead') &&
+        isOptBool(data, 'anonimizado') &&
+        isOptStr(data, 'data_anonimizacao', 64) &&
+        data.status in ['ATIVO', 'INATIVO', 'BLOQUEADO'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidClienteSensivel(data) {
+      return data.keys().hasAll(['id', 'id_cliente', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'id_cliente', 'cpf_numero', 'rg_numero', 'observacao_sensivel_restrita', 'updatedAt']) &&
+        isValidId(data.id) &&
+        isValidId(data.id_cliente) &&
+        isOptStr(data, 'cpf_numero', 32) &&
+        isOptStr(data, 'rg_numero', 32) &&
+        isOptStr(data, 'observacao_sensivel_restrita', 1000) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPassageiro(data) {
+      return data.keys().hasAll(['id', 'nome_completo', 'categoria_etaria', 'crianca_colo', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'id', 'id_cliente', 'id_responsavel_financeiro', 'papel_vinculo', 'nome_completo',
+          'data_nascimento', 'categoria_etaria', 'crianca_colo', 'documento_tipo', 'orgao_emissor',
+          'documento_mascarado', 'telefone', 'ponto_embarque_padrao', 'necessidade_especial',
+          'contato_emergencia', 'contato_emergencia_nome', 'contato_emergencia_telefone',
+          'possui_observacao_embarque', 'base_legal_tratamento', 'finalidade_tratamento',
+          'consentimento_marketing', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isOptStr(data, 'id_cliente', 128) &&
+        isOptStr(data, 'id_responsavel_financeiro', 128) &&
+        isOptStr(data, 'papel_vinculo', 40) &&
+        isNonEmptyStr(data.nome_completo, 160) &&
+        isOptStr(data, 'data_nascimento', 24) &&
+        data.categoria_etaria in ['ADULTO', 'CRIANCA', 'CRIANCA_COLO', 'IDOSO'] &&
+        data.crianca_colo is bool &&
+        isOptStr(data, 'documento_tipo', 40) &&
+        isOptStr(data, 'orgao_emissor', 40) &&
+        isOptStr(data, 'documento_mascarado', 40) &&
+        isOptStr(data, 'telefone', 40) &&
+        isOptStr(data, 'ponto_embarque_padrao', 160) &&
+        isOptStr(data, 'necessidade_especial', 300) &&
+        isOptStr(data, 'contato_emergencia', 160) &&
+        isOptStr(data, 'contato_emergencia_nome', 160) &&
+        isOptStr(data, 'contato_emergencia_telefone', 40) &&
+        isOptBool(data, 'possui_observacao_embarque') &&
+        isOptStr(data, 'base_legal_tratamento', 80) &&
+        isOptStr(data, 'finalidade_tratamento', 300) &&
+        isOptBool(data, 'consentimento_marketing') &&
+        data.status in ['ATIVO', 'INATIVO'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPassageiroSensivel(data) {
+      return data.keys().hasAll(['id', 'id_passageiro', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'id_passageiro', 'documento_numero', 'observacao_sensivel_restrita', 'updatedAt']) &&
+        isValidId(data.id) &&
+        isValidId(data.id_passageiro) &&
+        isOptStr(data, 'documento_numero', 40) &&
+        isOptStr(data, 'observacao_sensivel_restrita', 1000) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidDependente(data) {
+      return data.keys().hasAll(['id', 'id_cliente_titular', 'nome_completo', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'id', 'id_cliente_titular', 'id_passageiro', 'nome_completo', 'parentesco',
+          'data_nascimento', 'crianca_colo', 'documento_tipo', 'documento_mascarado',
+          'status', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.id_cliente_titular) &&
+        isOptStr(data, 'id_passageiro', 128) &&
+        isNonEmptyStr(data.nome_completo, 160) &&
+        isOptStr(data, 'parentesco', 60) &&
+        isOptStr(data, 'data_nascimento', 24) &&
+        isOptBool(data, 'crianca_colo') &&
+        isOptStr(data, 'documento_tipo', 40) &&
+        isOptStr(data, 'documento_mascarado', 40) &&
+        data.status in ['ATIVO', 'INATIVO'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidFornecedor(data) {
+      return data.keys().hasAll(['id', 'razao_social_ou_nome', 'tipo_pessoa', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'id', 'razao_social_ou_nome', 'nome_fantasia', 'tipo_pessoa',
+          'documento_mascarado', 'categoria', 'telefone_principal', 'email',
+          'cidade_uf', 'observacoes', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isNonEmptyStr(data.razao_social_ou_nome, 180) &&
+        isOptStr(data, 'nome_fantasia', 180) &&
+        data.tipo_pessoa in ['PJ', 'PF'] &&
+        isOptStr(data, 'documento_mascarado', 40) &&
+        isOptStr(data, 'categoria', 60) &&
+        isOptStr(data, 'telefone_principal', 40) &&
+        isOptStr(data, 'email', 180) &&
+        isOptStr(data, 'cidade_uf', 100) &&
+        isOptStr(data, 'observacoes', 1000) &&
+        data.status in ['ATIVO', 'INATIVO', 'BLOQUEADO'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidFornecedorSensivel(data) {
+      return data.keys().hasAll(['id', 'id_fornecedor', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'id_fornecedor', 'documento_numero', 'dados_bancarios_pix', 'updatedAt']) &&
+        isValidId(data.id) &&
+        isValidId(data.id_fornecedor) &&
+        isOptStr(data, 'documento_numero', 40) &&
+        isOptStr(data, 'dados_bancarios_pix', 300) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidOperadora(data) {
+      return data.keys().hasAll(['id', 'nome', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'id', 'id_fornecedor', 'nome', 'comissao_padrao_pct', 'prazo_repasse_dias',
+          'contato_comercial', 'observacoes', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isOptStr(data, 'id_fornecedor', 128) &&
+        isNonEmptyStr(data.nome, 160) &&
+        isOptNumberNonNeg(data, 'comissao_padrao_pct') &&
+        isOptIntNonNeg(data, 'prazo_repasse_dias') &&
+        isOptStr(data, 'contato_comercial', 180) &&
+        isOptStr(data, 'observacoes', 1000) &&
+        data.status in ['ATIVO', 'INATIVO'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidVeiculo(data) {
+      return data.keys().hasAll(['id', 'nome_identificacao', 'tipo_transporte', 'capacidade_legal_passageiros', 'qtd_assentos_fisicos_passageiros', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'id', 'id_fornecedor', 'codigo_modelo', 'nome_identificacao', 'tipo_transporte',
+          'capacidade_legal_passageiros', 'qtd_assentos_fisicos_passageiros',
+          'qtd_assentos_tripulacao_cabine', 'qtd_andares', 'layout_mapa_json', 'possui_ar_condicionado',
+          'possui_sanitario', 'possui_wifi', 'placa', 'observacoes', 'status',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isOptStr(data, 'id_fornecedor', 128) &&
+        isOptStr(data, 'codigo_modelo', 80) &&
+        isNonEmptyStr(data.nome_identificacao, 160) &&
+        isNonEmptyStr(data.tipo_transporte, 60) &&
+        data.capacidade_legal_passageiros is int && data.capacidade_legal_passageiros >= 1 && data.capacidade_legal_passageiros <= 200 &&
+        data.qtd_assentos_fisicos_passageiros is int && data.qtd_assentos_fisicos_passageiros >= 1 && data.qtd_assentos_fisicos_passageiros <= 200 &&
+        isOptIntNonNeg(data, 'qtd_assentos_tripulacao_cabine') &&
+        isOptIntNonNeg(data, 'qtd_andares') &&
+        isOptStr(data, 'layout_mapa_json', 16000) &&
+        isOptBool(data, 'possui_ar_condicionado') &&
+        isOptBool(data, 'possui_sanitario') &&
+        isOptBool(data, 'possui_wifi') &&
+        isOptStr(data, 'placa', 20) &&
+        isOptStr(data, 'observacoes', 1000) &&
+        data.status in ['ATIVO', 'MANUTENCAO', 'EM_MANUTENCAO', 'INATIVO'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPontoEmbarque(data) {
+      return data.keys().hasAll(['id', 'nome_ponto', 'cidade', 'uf', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'nome_ponto', 'cidade', 'uf', 'endereco_completo', 'ponto_referencia', 'link_mapa', 'status', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        isNonEmptyStr(data.nome_ponto, 160) &&
+        isNonEmptyStr(data.cidade, 100) &&
+        isNonEmptyStr(data.uf, 10) &&
+        isOptStr(data, 'endereco_completo', 300) &&
+        isOptStr(data, 'ponto_referencia', 200) &&
+        isOptStr(data, 'link_mapa', 500) &&
+        data.status in ['ATIVO', 'INATIVO'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidExcursao(data) {
+      return data.keys().hasAll(['id', 'codigo_excursao', 'titulo', 'destino', 'data_saida', 'capacidade_legal_passageiros', 'preco_venda_padrao_centavos', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'id', 'codigo_excursao', 'titulo', 'destino', 'uf_destino', 'categoria', 'tipo_excursao',
+          'modalidade', 'data_saida', 'hora_saida', 'data_retorno', 'hora_retorno', 'qtd_dias', 'qtd_noites',
+          'inclui_hospedagem_passageiros', 'regime_hospedagem_padrao', 'id_veiculo', 'tipo_transporte',
+          'equipe_motorista_responsavel', 'equipe_demais_integrantes', 'observacoes_regras_especificas',
+          'capacidade_legal_passageiros', 'qtd_assentos_fisicos_passageiros', 'qtd_assentos_bloqueados',
+          'assentos_reservados_count', 'qtd_minima_viabilidade', 'qtd_base_planejada',
+          'preco_venda_padrao_centavos', 'sinal_minimo_percentual', 'data_limite_quitacao',
+          'local_embarque_principal', 'descricao_comercial', 'regras_cancelamento',
+          'chave_idempotencia', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isNonEmptyStr(data.codigo_excursao, 40) &&
+        isNonEmptyStr(data.titulo, 200) &&
+        isNonEmptyStr(data.destino, 160) &&
+        isOptStr(data, 'uf_destino', 10) &&
+        isOptStr(data, 'categoria', 60) &&
+        isOptStr(data, 'tipo_excursao', 40) &&
+        isOptStr(data, 'modalidade', 40) &&
+        isNonEmptyStr(data.data_saida, 24) &&
+        isOptStr(data, 'hora_saida', 16) &&
+        isOptStr(data, 'data_retorno', 24) &&
+        isOptStr(data, 'hora_retorno', 16) &&
+        isOptIntNonNeg(data, 'qtd_dias') &&
+        isOptIntNonNeg(data, 'qtd_noites') &&
+        isOptBool(data, 'inclui_hospedagem_passageiros') &&
+        isOptStr(data, 'regime_hospedagem_padrao', 40) &&
+        isOptStr(data, 'id_veiculo', 128) &&
+        isOptStr(data, 'tipo_transporte', 60) &&
+        isOptStr(data, 'equipe_motorista_responsavel', 200) &&
+        isOptStr(data, 'equipe_demais_integrantes', 400) &&
+        isOptStr(data, 'observacoes_regras_especificas', 2000) &&
+        data.capacidade_legal_passageiros is int && data.capacidade_legal_passageiros >= 1 && data.capacidade_legal_passageiros <= 200 &&
+        isOptIntNonNeg(data, 'qtd_assentos_fisicos_passageiros') &&
+        isOptIntNonNeg(data, 'qtd_assentos_bloqueados') &&
+        isOptIntNonNeg(data, 'assentos_reservados_count') &&
+        isOptIntNonNeg(data, 'qtd_minima_viabilidade') &&
+        isOptIntNonNeg(data, 'qtd_base_planejada') &&
+        data.preco_venda_padrao_centavos is int && data.preco_venda_padrao_centavos >= 0 &&
+        isOptNumberNonNeg(data, 'sinal_minimo_percentual') &&
+        isOptStr(data, 'data_limite_quitacao', 24) &&
+        isOptStr(data, 'local_embarque_principal', 200) &&
+        isOptStr(data, 'descricao_comercial', 2000) &&
+        isOptStr(data, 'regras_cancelamento', 2000) &&
+        isOptStr(data, 'chave_idempotencia', 160) &&
+        data.status in ['PLANEJADA', 'PLANEJAMENTO', 'ABERTA', 'LOTADA', 'CONFIRMADA', 'EM_ANDAMENTO', 'CONCLUIDA', 'CANCELADA'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAssento(data) {
+      return data.keys().hasAll(['id', 'id_excursao', 'numero_assento', 'status_assento', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'id', 'id_excursao', 'numero_assento', 'andar', 'fileira', 'posicao_layout',
+          'tipo_assento', 'status_assento', 'tipo_bloqueio', 'id_reserva_atual', 'id_passageiro_atual',
+          'motivo_bloqueio', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.id_excursao) &&
+        data.numero_assento is int && data.numero_assento >= 1 && data.numero_assento <= 300 &&
+        isOptIntNonNeg(data, 'andar') &&
+        isOptIntNonNeg(data, 'fileira') &&
+        isOptStr(data, 'posicao_layout', 40) &&
+        isOptStr(data, 'tipo_assento', 40) &&
+        data.status_assento in ['LIVRE', 'PRE_RESERVADO', 'CONFIRMADO', 'BLOQUEADO'] &&
+        isOptStr(data, 'tipo_bloqueio', 60) &&
+        isOptStr(data, 'id_reserva_atual', 128) &&
+        isOptStr(data, 'id_passageiro_atual', 128) &&
+        isOptStr(data, 'motivo_bloqueio', 300) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidReserva(data) {
+      return data.keys().hasAll(['id', 'codigo_reserva', 'id_excursao', 'id_cliente_titular', 'quantidade_assentos', 'valor_liquido_centavos', 'status_reserva', 'status_financeiro', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'id', 'codigo_reserva', 'id_excursao', 'id_cliente_titular', 'quantidade_assentos',
+          'valor_total_centavos', 'desconto_centavos', 'motivo_desconto', 'valor_liquido_centavos',
+          'valor_sinal_previsto_centavos', 'valor_pago_centavos', 'saldo_pendente_centavos',
+          'canal_venda', 'forma_pagamento_prevista', 'condicao_comercial',
+          'regra_cancelamento_aplicada', 'valor_multa_retida_centavos',
+          'status_reserva', 'status_financeiro', 'expira_em', 'data_reserva',
+          'motivo_cancelamento', 'observacoes', 'chave_idempotencia', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isNonEmptyStr(data.codigo_reserva, 40) &&
+        isValidId(data.id_excursao) &&
+        isValidId(data.id_cliente_titular) &&
+        data.quantidade_assentos is int && data.quantidade_assentos >= 0 && data.quantidade_assentos <= 200 &&
+        isOptIntNonNeg(data, 'valor_total_centavos') &&
+        isOptIntNonNeg(data, 'desconto_centavos') &&
+        isOptStr(data, 'motivo_desconto', 300) &&
+        data.valor_liquido_centavos is int && data.valor_liquido_centavos >= 0 &&
+        isOptIntNonNeg(data, 'valor_sinal_previsto_centavos') &&
+        isOptIntNonNeg(data, 'valor_pago_centavos') &&
+        isOptIntNonNeg(data, 'saldo_pendente_centavos') &&
+        isOptStr(data, 'canal_venda', 60) &&
+        isOptStr(data, 'forma_pagamento_prevista', 60) &&
+        isOptStr(data, 'condicao_comercial', 300) &&
+        isOptStr(data, 'regra_cancelamento_aplicada', 80) &&
+        isOptIntNonNeg(data, 'valor_multa_retida_centavos') &&
+        data.status_reserva in ['PRE_RESERVADA', 'PRE_RESERVA', 'AGUARDANDO_SINAL', 'CONFIRMADA', 'CONCLUIDA', 'NO_SHOW', 'CANCELADA', 'EXPIRADA'] &&
+        data.status_financeiro in ['PENDENTE', 'PARCIAL', 'QUITADA', 'ESTORNADA'] &&
+        isOptStr(data, 'expira_em', 64) &&
+        isOptStr(data, 'data_reserva', 40) &&
+        isOptStr(data, 'motivo_cancelamento', 300) &&
+        isOptStr(data, 'observacoes', 1000) &&
+        isOptStr(data, 'chave_idempotencia', 160) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidReservaPassageiro(data) {
+      return data.keys().hasAll(['id', 'id_reserva', 'id_excursao', 'id_passageiro', 'status', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'id', 'id_reserva', 'id_excursao', 'id_passageiro', 'id_assento',
+          'numero_assento', 'id_ponto_embarque', 'categoria_tarifa', 'ocupa_assento',
+          'crianca_colo', 'valor_individual_centavos', 'embarcou_ida', 'horario_embarque_ida',
+          'retorno_ok', 'horario_retorno', 'status_checkin', 'observacao_embarque',
+          'status', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.id_reserva) &&
+        isValidId(data.id_excursao) &&
+        isValidId(data.id_passageiro) &&
+        isOptStr(data, 'id_assento', 128) &&
+        isOptIntNonNeg(data, 'numero_assento') &&
+        isOptStr(data, 'id_ponto_embarque', 128) &&
+        isOptStr(data, 'categoria_tarifa', 40) &&
+        isOptBool(data, 'ocupa_assento') &&
+        isOptBool(data, 'crianca_colo') &&
+        isOptIntNonNeg(data, 'valor_individual_centavos') &&
+        isOptBool(data, 'embarcou_ida') &&
+        isOptStr(data, 'horario_embarque_ida', 64) &&
+        isOptBool(data, 'retorno_ok') &&
+        isOptStr(data, 'horario_retorno', 64) &&
+        isOptStr(data, 'status_checkin', 40) &&
+        isOptStr(data, 'observacao_embarque', 300) &&
+        data.status in ['ATIVO', 'CANCELADO', 'NO_SHOW'] &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidParticipante(data) {
+      return data.keys().hasAll(['id', 'id_excursao', 'id_reserva', 'id_passageiro', 'status_participacao', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'id_excursao', 'id_reserva', 'id_passageiro', 'id_cliente', 'numero_assento', 'crianca_colo', 'status_participacao', 'updatedAt']) &&
+        isValidId(data.id) &&
+        isValidId(data.id_excursao) &&
+        isValidId(data.id_reserva) &&
+        isValidId(data.id_passageiro) &&
+        isOptStr(data, 'id_cliente', 128) &&
+        isOptIntNonNeg(data, 'numero_assento') &&
+        isOptBool(data, 'crianca_colo') &&
+        isNonEmptyStr(data.status_participacao, 40) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidListaEspera(data) {
+      return data.keys().hasAll(['id', 'id_excursao', 'id_cliente', 'qtd_vagas_desejadas', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'id', 'id_excursao', 'id_cliente', 'qtd_vagas_desejadas', 'prioridade',
+          'data_notificacao_vaga', 'expira_oferta_em', 'id_reserva_convertida',
+          'observacoes', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.id_excursao) &&
+        isValidId(data.id_cliente) &&
+        data.qtd_vagas_desejadas is int && data.qtd_vagas_desejadas >= 1 && data.qtd_vagas_desejadas <= 100 &&
+        isOptIntNonNeg(data, 'prioridade') &&
+        isOptStr(data, 'data_notificacao_vaga', 64) &&
+        isOptStr(data, 'expira_oferta_em', 64) &&
+        isOptStr(data, 'id_reserva_convertida', 128) &&
+        isOptStr(data, 'observacoes', 500) &&
+        data.status in ['AGUARDANDO', 'NOTIFICADO', 'CONTATADA', 'CONVERTIDA', 'DESISTENCIA', 'CANCELADA', 'EXPIRADA'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidExcursaoRoteiro(data) {
+      return data.keys().hasAll(['id', 'id_excursao', 'dia_numero', 'titulo_dia', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'id', 'id_excursao', 'dia_numero', 'titulo_dia', 'descricao_atividades',
+          'horario_referencia', 'data_atividade', 'hora_inicio', 'hora_fim', 'ordem_no_dia',
+          'tipo_bloco', 'local_ou_estabelecimento', 'orientacoes_passageiros', 'status', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.id_excursao) &&
+        data.dia_numero is int && data.dia_numero >= 1 && data.dia_numero <= 60 &&
+        isNonEmptyStr(data.titulo_dia, 180) &&
+        isOptStr(data, 'descricao_atividades', 2000) &&
+        isOptStr(data, 'horario_referencia', 40) &&
+        isOptStr(data, 'data_atividade', 24) &&
+        isOptStr(data, 'hora_inicio', 16) &&
+        isOptStr(data, 'hora_fim', 16) &&
+        isOptIntNonNeg(data, 'ordem_no_dia') &&
+        isOptStr(data, 'tipo_bloco', 40) &&
+        isOptStr(data, 'local_ou_estabelecimento', 200) &&
+        isOptStr(data, 'orientacoes_passageiros', 1000) &&
+        isOptStr(data, 'status', 30) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidExcursaoServico(data) {
+      return data.keys().hasAll(['id', 'id_excursao', 'nome_servico', 'incluso', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'id', 'id_excursao', 'categoria_servico', 'nome_servico', 'incluso',
+          'valor_adicional_centavos', 'ordem_exibicao', 'observacoes', 'status', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.id_excursao) &&
+        isOptStr(data, 'categoria_servico', 60) &&
+        isNonEmptyStr(data.nome_servico, 180) &&
+        data.incluso is bool &&
+        isOptIntNonNeg(data, 'valor_adicional_centavos') &&
+        isOptIntNonNeg(data, 'ordem_exibicao') &&
+        isOptStr(data, 'observacoes', 500) &&
+        isOptStr(data, 'status', 30) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidEmbarqueExcursao(data) {
+      return data.keys().hasAll(['id', 'id_excursao', 'id_ponto_embarque', 'ordem', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'id', 'id_excursao', 'id_ponto_embarque', 'ordem', 'horario_previsto',
+          'tolerancia_minutos', 'observacoes', 'status', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.id_excursao) &&
+        isValidId(data.id_ponto_embarque) &&
+        data.ordem is int && data.ordem >= 1 && data.ordem <= 100 &&
+        isOptStr(data, 'horario_previsto', 24) &&
+        isOptIntNonNeg(data, 'tolerancia_minutos') &&
+        isOptStr(data, 'observacoes', 500) &&
+        isOptStr(data, 'status', 30) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidCategoriaFinanceira(data) {
+      return data.keys().hasAll(['id', 'nome', 'tipo', 'ativo', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'nome', 'tipo', 'classificacao', 'ativo', 'updatedAt']) &&
+        isValidId(data.id) &&
+        isNonEmptyStr(data.nome, 100) &&
+        data.tipo in ['RECEITA', 'DESPESA'] &&
+        isOptStr(data, 'classificacao', 24) &&
+        data.ativo is bool &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPagamento(data) {
+      return data.keys().hasAll(['id', 'id_origem', 'tipo_origem', 'valor_centavos', 'status_pagamento', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'id', 'id_origem', 'tipo_origem', 'id_cliente', 'id_excursao',
+          'valor_centavos', 'taxa_operadora_centavos', 'valor_liquido_centavos',
+          'qtd_parcelas_maquininha', 'situacao_liquidacao', 'data_prevista_liquidacao',
+          'data_liquidacao_efetiva', 'forma_pagamento', 'status_pagamento', 'data_pagamento',
+          'referencia_externa', 'observacoes', 'chave_idempotencia', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.id_origem) &&
+        data.tipo_origem in ['RESERVA', 'VENDA_INTERMEDIADA'] &&
+        isOptStr(data, 'id_cliente', 128) &&
+        isOptStr(data, 'id_excursao', 128) &&
+        data.valor_centavos is int && data.valor_centavos > 0 &&
+        isOptIntNonNeg(data, 'taxa_operadora_centavos') &&
+        isOptIntNonNeg(data, 'valor_liquido_centavos') &&
+        isOptIntNonNeg(data, 'qtd_parcelas_maquininha') &&
+        isOptStr(data, 'situacao_liquidacao', 30) &&
+        isOptStr(data, 'data_prevista_liquidacao', 40) &&
+        isOptStr(data, 'data_liquidacao_efetiva', 40) &&
+        isOptStr(data, 'forma_pagamento', 60) &&
+        data.status_pagamento in ['CONFIRMADO', 'PENDENTE', 'PENDENTE_CONFERENCIA', 'CANCELADO', 'ESTORNADO'] &&
+        isOptStr(data, 'data_pagamento', 40) &&
+        isOptStr(data, 'referencia_externa', 120) &&
+        isOptStr(data, 'observacoes', 1000) &&
+        isOptStr(data, 'chave_idempotencia', 160) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidParcela(data) {
+      return data.keys().hasAll(['id', 'id_origem', 'tipo_origem', 'numero_parcela', 'valor_parcela_centavos', 'status_parcela', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'id', 'id_origem', 'tipo_origem', 'id_cliente', 'numero_parcela', 'tipo_parcela',
+          'valor_parcela_centavos', 'valor_pago_centavos', 'data_vencimento',
+          'status_parcela', 'observacoes', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.id_origem) &&
+        data.tipo_origem in ['RESERVA', 'VENDA_INTERMEDIADA'] &&
+        isOptStr(data, 'id_cliente', 128) &&
+        data.numero_parcela is int && data.numero_parcela >= 1 && data.numero_parcela <= 120 &&
+        isOptStr(data, 'tipo_parcela', 40) &&
+        data.valor_parcela_centavos is int && data.valor_parcela_centavos >= 0 &&
+        isOptIntNonNeg(data, 'valor_pago_centavos') &&
+        isOptStr(data, 'data_vencimento', 24) &&
+        data.status_parcela in ['PENDENTE', 'PARCIAL', 'PAGA', 'ATRASADA', 'CANCELADA'] &&
+        isOptStr(data, 'observacoes', 500) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAlocacaoPagamento(data) {
+      return data.keys().hasAll(['id', 'id_pagamento', 'id_parcela', 'valor_alocado_centavos', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'id_pagamento', 'id_parcela', 'valor_alocado_centavos', 'valor_estornado_centavos', 'observacoes', 'updatedAt']) &&
+        isValidId(data.id) &&
+        isValidId(data.id_pagamento) &&
+        isValidId(data.id_parcela) &&
+        data.valor_alocado_centavos is int && data.valor_alocado_centavos >= 0 &&
+        isOptIntNonNeg(data, 'valor_estornado_centavos') &&
+        isOptStr(data, 'observacoes', 500) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidEstornoPagamento(data) {
+      return data.keys().hasAll(['id', 'id_pagamento', 'valor_estornado_centavos', 'motivo', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'id_pagamento', 'valor_estornado_centavos', 'motivo', 'forma_devolucao', 'chave_idempotencia', 'data_estorno', 'createdAt']) &&
+        isValidId(data.id) &&
+        isValidId(data.id_pagamento) &&
+        data.valor_estornado_centavos is int && data.valor_estornado_centavos > 0 &&
+        isNonEmptyStr(data.motivo, 500) &&
+        isOptStr(data, 'forma_devolucao', 60) &&
+        isOptStr(data, 'chave_idempotencia', 160) &&
+        isOptStr(data, 'data_estorno', 40) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidDespesa(data) {
+      return data.keys().hasAll(['id', 'categoria', 'descricao', 'valor_real_centavos', 'status_pagamento', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'id', 'id_excursao', 'id_fornecedor', 'id_custo_planejado', 'id_categoria', 'tipo_custo',
+          'categoria', 'descricao', 'fornecedor_avulso_nome', 'numero_documento_fiscal',
+          'data_contratacao', 'data_competencia', 'valor_previsto_centavos', 'valor_real_centavos',
+          'valor_pago_centavos', 'status_pagamento', 'data_vencimento', 'observacoes',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isOptStr(data, 'id_excursao', 128) &&
+        isOptStr(data, 'id_fornecedor', 128) &&
+        isOptStr(data, 'id_custo_planejado', 128) &&
+        isOptStr(data, 'id_categoria', 128) &&
+        isOptStr(data, 'tipo_custo', 24) &&
+        isNonEmptyStr(data.categoria, 80) &&
+        isNonEmptyStr(data.descricao, 300) &&
+        isOptStr(data, 'fornecedor_avulso_nome', 160) &&
+        isOptStr(data, 'numero_documento_fiscal', 80) &&
+        isOptStr(data, 'data_contratacao', 24) &&
+        isOptStr(data, 'data_competencia', 24) &&
+        isOptIntNonNeg(data, 'valor_previsto_centavos') &&
+        data.valor_real_centavos is int && data.valor_real_centavos >= 0 &&
+        isOptIntNonNeg(data, 'valor_pago_centavos') &&
+        data.status_pagamento in ['PENDENTE', 'PARCIAL', 'PAGA', 'CANCELADA'] &&
+        isOptStr(data, 'data_vencimento', 24) &&
+        isOptStr(data, 'observacoes', 1000) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPagamentoDespesa(data) {
+      return data.keys().hasAll(['id', 'id_despesa', 'valor_centavos', 'data_pagamento', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'id_despesa', 'valor_centavos', 'data_pagamento', 'forma_pagamento', 'conta_origem', 'chave_idempotencia', 'observacoes', 'createdAt']) &&
+        isValidId(data.id) &&
+        isValidId(data.id_despesa) &&
+        data.valor_centavos is int && data.valor_centavos > 0 &&
+        isNonEmptyStr(data.data_pagamento, 40) &&
+        isOptStr(data, 'forma_pagamento', 60) &&
+        isOptStr(data, 'conta_origem', 100) &&
+        isOptStr(data, 'chave_idempotencia', 160) &&
+        isOptStr(data, 'observacoes', 500) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidCustoExcursao(data) {
+      return data.keys().hasAll(['id', 'id_excursao', 'categoria', 'tipo_custo', 'valor_centavos', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'id', 'id_excursao', 'id_fornecedor', 'categoria', 'subtipo_aplicacao',
+          'tipo_custo', 'unidade_medida', 'descricao', 'valor_centavos',
+          'valor_unitario_previsto_centavos', 'fator_quantidade',
+          'data_contratacao_prevista', 'data_vencimento_prevista', 'observacoes', 'status', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.id_excursao) &&
+        isOptStr(data, 'id_fornecedor', 128) &&
+        isNonEmptyStr(data.categoria, 80) &&
+        isOptStr(data, 'subtipo_aplicacao', 60) &&
+        data.tipo_custo in ['FIXO', 'VARIAVEL', 'VARIAVEL_PASSAGEIRO'] &&
+        isOptStr(data, 'unidade_medida', 40) &&
+        isOptStr(data, 'descricao', 300) &&
+        data.valor_centavos is int && data.valor_centavos >= 0 &&
+        isOptIntNonNeg(data, 'valor_unitario_previsto_centavos') &&
+        isOptNumberNonNeg(data, 'fator_quantidade') &&
+        isOptStr(data, 'data_contratacao_prevista', 24) &&
+        isOptStr(data, 'data_vencimento_prevista', 24) &&
+        isOptStr(data, 'observacoes', 1000) &&
+        isOptStr(data, 'status', 30) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidReceita(data) {
+      return data.keys().hasAll(['id', 'descricao', 'valor_centavos', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'id_origem', 'tipo_origem', 'id_excursao', 'id_cliente', 'id_categoria', 'descricao', 'valor_centavos', 'valor_recebido_centavos', 'data_competencia', 'status', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        isOptStr(data, 'id_origem', 128) &&
+        isOptStr(data, 'tipo_origem', 60) &&
+        isOptStr(data, 'id_excursao', 128) &&
+        isOptStr(data, 'id_cliente', 128) &&
+        isOptStr(data, 'id_categoria', 128) &&
+        isNonEmptyStr(data.descricao, 300) &&
+        data.valor_centavos is int && data.valor_centavos >= 0 &&
+        isOptIntNonNeg(data, 'valor_recebido_centavos') &&
+        isOptStr(data, 'data_competencia', 24) &&
+        data.status in ['ABERTA', 'PARCIAL', 'RECEBIDA', 'CANCELADA'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidFluxoCaixa(data) {
+      return data.keys().hasAll(['id', 'tipo', 'descricao', 'valor_centavos', 'data_movimento', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'tipo', 'origem', 'id_origem', 'id_excursao', 'id_categoria', 'descricao', 'valor_centavos', 'forma_pagamento', 'data_movimento', 'status', 'createdAt']) &&
+        isValidId(data.id) &&
+        data.tipo in ['ENTRADA', 'SAIDA'] &&
+        isOptStr(data, 'origem', 60) &&
+        isOptStr(data, 'id_origem', 128) &&
+        isOptStr(data, 'id_excursao', 128) &&
+        isOptStr(data, 'id_categoria', 128) &&
+        isNonEmptyStr(data.descricao, 300) &&
+        data.valor_centavos is int && data.valor_centavos >= 0 &&
+        isOptStr(data, 'forma_pagamento', 60) &&
+        isNonEmptyStr(data.data_movimento, 40) &&
+        isOptStr(data, 'status', 40) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidLancamentoFinanceiro(data) {
+      return data.keys().hasAll(['id', 'tipo', 'origem', 'descricao', 'valor_centavos', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'id', 'tipo', 'origem', 'id_origem', 'id_excursao', 'id_cliente',
+          'id_fornecedor', 'categoria', 'descricao', 'valor_centavos',
+          'valor_liquidado_centavos', 'data_competencia', 'data_vencimento',
+          'data_liquidacao', 'forma_pagamento', 'comprovante_referencia', 'observacoes', 'status',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.tipo in ['RECEBER', 'PAGAR'] &&
+        isNonEmptyStr(data.origem, 60) &&
+        isOptStr(data, 'id_origem', 128) &&
+        isOptStr(data, 'id_excursao', 128) &&
+        isOptStr(data, 'id_cliente', 128) &&
+        isOptStr(data, 'id_fornecedor', 128) &&
+        isOptStr(data, 'categoria', 80) &&
+        isNonEmptyStr(data.descricao, 300) &&
+        data.valor_centavos is int && data.valor_centavos >= 0 &&
+        isOptIntNonNeg(data, 'valor_liquidado_centavos') &&
+        isOptStr(data, 'data_competencia', 24) &&
+        isOptStr(data, 'data_vencimento', 24) &&
+        isOptStr(data, 'data_liquidacao', 24) &&
+        isOptStr(data, 'forma_pagamento', 60) &&
+        isOptStr(data, 'comprovante_referencia', 200) &&
+        isOptStr(data, 'observacoes', 1000) &&
+        data.status in ['ABERTO', 'PARCIAL', 'LIQUIDADO', 'CANCELADO'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSimulacaoOcupacao(data) {
+      return data.keys().hasAll(['id', 'id_excursao', 'nome_simulacao', 'passageiros_pagantes', 'receita_estimada_centavos', 'custo_estimado_centavos', 'lucro_estimado_centavos', 'createdAt']) &&
+        data.keys().hasOnly([
+          'id', 'id_excursao', 'nome_simulacao', 'taxa_ocupacao_pct',
+          'passageiros_pagantes', 'preco_medio_centavos', 'custo_fixo_referencia_centavos',
+          'custo_variavel_unitario_centavos', 'cenario_selecionado', 'receita_estimada_centavos',
+          'custo_estimado_centavos', 'lucro_estimado_centavos', 'ponto_equilibrio_pax', 'createdAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.id_excursao) &&
+        isNonEmptyStr(data.nome_simulacao, 160) &&
+        isOptNumberNonNeg(data, 'taxa_ocupacao_pct') &&
+        data.passageiros_pagantes is int && data.passageiros_pagantes >= 0 &&
+        isOptIntNonNeg(data, 'preco_medio_centavos') &&
+        isOptIntNonNeg(data, 'custo_fixo_referencia_centavos') &&
+        isOptIntNonNeg(data, 'custo_variavel_unitario_centavos') &&
+        isOptBool(data, 'cenario_selecionado') &&
+        data.receita_estimada_centavos is int && data.receita_estimada_centavos >= 0 &&
+        data.custo_estimado_centavos is int && data.custo_estimado_centavos >= 0 &&
+        data.lucro_estimado_centavos is int &&
+        isOptIntNonNeg(data, 'ponto_equilibrio_pax') &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidProduto(data) {
+      return data.keys().hasAll(['id', 'codigo_produto', 'titulo', 'destino', 'preco_referencia_venda_centavos', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'id', 'codigo_produto', 'titulo', 'categoria', 'destino', 'uf_destino',
+          'pais_destino', 'duracao_dias', 'duracao_noites', 'regime_hospedagem',
+          'descricao_resumida', 'inclusos_texto', 'nao_inclusos_texto',
+          'texto_divulgacao_whatsapp', 'preco_referencia_venda_centavos',
+          'custo_referencia_fornecedor_centavos', 'id_fornecedor_principal',
+          'status', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isNonEmptyStr(data.codigo_produto, 40) &&
+        isNonEmptyStr(data.titulo, 200) &&
+        isOptStr(data, 'categoria', 60) &&
+        isNonEmptyStr(data.destino, 160) &&
+        isOptStr(data, 'uf_destino', 10) &&
+        isOptStr(data, 'pais_destino', 80) &&
+        isOptIntNonNeg(data, 'duracao_dias') &&
+        isOptIntNonNeg(data, 'duracao_noites') &&
+        isOptStr(data, 'regime_hospedagem', 60) &&
+        isOptStr(data, 'descricao_resumida', 1000) &&
+        isOptStr(data, 'inclusos_texto', 2000) &&
+        isOptStr(data, 'nao_inclusos_texto', 2000) &&
+        isOptStr(data, 'texto_divulgacao_whatsapp', 3000) &&
+        data.preco_referencia_venda_centavos is int && data.preco_referencia_venda_centavos >= 0 &&
+        isOptIntNonNeg(data, 'custo_referencia_fornecedor_centavos') &&
+        isOptStr(data, 'id_fornecedor_principal', 128) &&
+        data.status in ['ATIVO', 'INATIVO'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPacote(data) {
+      return data.keys().hasAll(['id', 'id_produto', 'id_fornecedor', 'titulo_tarifa', 'preco_sugerido_centavos', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'id_produto', 'id_fornecedor', 'titulo_tarifa', 'custo_neto_centavos', 'preco_sugerido_centavos', 'condicoes_pagamento', 'eh_principal', 'updatedAt']) &&
+        isValidId(data.id) &&
+        isValidId(data.id_produto) &&
+        isValidId(data.id_fornecedor) &&
+        isNonEmptyStr(data.titulo_tarifa, 180) &&
+        isOptIntNonNeg(data, 'custo_neto_centavos') &&
+        data.preco_sugerido_centavos is int && data.preco_sugerido_centavos >= 0 &&
+        isOptStr(data, 'condicoes_pagamento', 300) &&
+        isOptBool(data, 'eh_principal') &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidServicoCatalogo(data) {
+      return data.keys().hasAll(['id', 'titulo', 'preco_venda_centavos', 'status', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'titulo', 'categoria', 'id_fornecedor', 'preco_venda_centavos', 'custo_neto_centavos', 'descricao', 'status', 'updatedAt']) &&
+        isValidId(data.id) &&
+        isNonEmptyStr(data.titulo, 180) &&
+        isOptStr(data, 'categoria', 60) &&
+        isOptStr(data, 'id_fornecedor', 128) &&
+        data.preco_venda_centavos is int && data.preco_venda_centavos >= 0 &&
+        isOptIntNonNeg(data, 'custo_neto_centavos') &&
+        isOptStr(data, 'descricao', 1000) &&
+        data.status in ['ATIVO', 'INATIVO'] &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidCrmLead(data) {
+      return data.keys().hasAll(['id', 'codigo_oportunidade', 'id_cliente', 'titulo_oportunidade', 'etapa_funil', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'id', 'codigo_oportunidade', 'id_cliente', 'titulo_oportunidade', 'tipo_interesse',
+          'id_produto', 'id_excursao', 'destino_interesse', 'data_prevista_viagem',
+          'qtd_adultos', 'qtd_criancas', 'valor_estimado_centavos', 'origem_lead',
+          'etapa_funil', 'prioridade', 'proximo_followup_em', 'motivo_perda',
+          'observacoes', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isNonEmptyStr(data.codigo_oportunidade, 40) &&
+        isValidId(data.id_cliente) &&
+        isNonEmptyStr(data.titulo_oportunidade, 200) &&
+        isOptStr(data, 'tipo_interesse', 60) &&
+        isOptStr(data, 'id_produto', 128) &&
+        isOptStr(data, 'id_excursao', 128) &&
+        isOptStr(data, 'destino_interesse', 160) &&
+        isOptStr(data, 'data_prevista_viagem', 24) &&
+        isOptIntNonNeg(data, 'qtd_adultos') &&
+        isOptIntNonNeg(data, 'qtd_criancas') &&
+        isOptIntNonNeg(data, 'valor_estimado_centavos') &&
+        isOptStr(data, 'origem_lead', 60) &&
+        data.etapa_funil in ['NOVO_CONTATO', 'ATENDIMENTO', 'COTACAO_ENVIADA', 'NEGOCIACAO', 'FECHADO_GANHO', 'FECHADO_PERDIDO'] &&
+        isOptStr(data, 'prioridade', 24) &&
+        isOptStr(data, 'proximo_followup_em', 24) &&
+        isOptStr(data, 'motivo_perda', 300) &&
+        isOptStr(data, 'observacoes', 1000) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidCrmInteracao(data) {
+      return data.keys().hasAll(['id', 'id_lead', 'tipo_interacao', 'resumo', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'id_lead', 'tipo_interacao', 'resumo', 'usuario_email', 'data_hora', 'createdAt']) &&
+        isValidId(data.id) &&
+        isValidId(data.id_lead) &&
+        isNonEmptyStr(data.tipo_interacao, 60) &&
+        isNonEmptyStr(data.resumo, 2000) &&
+        isOptStr(data, 'usuario_email', 180) &&
+        isOptStr(data, 'data_hora', 40) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidCrmTarefa(data) {
+      return data.keys().hasAll(['id', 'titulo', 'concluida', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'id_lead', 'id_cliente', 'titulo', 'descricao', 'data_vencimento', 'prioridade', 'concluida', 'concluida_em', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        isOptStr(data, 'id_lead', 128) &&
+        isOptStr(data, 'id_cliente', 128) &&
+        isNonEmptyStr(data.titulo, 200) &&
+        isOptStr(data, 'descricao', 1000) &&
+        isOptStr(data, 'data_vencimento', 24) &&
+        isOptStr(data, 'prioridade', 24) &&
+        data.concluida is bool &&
+        isOptStr(data, 'concluida_em', 40) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidCotacao(data) {
+      return data.keys().hasAll(['id', 'codigo_cotacao', 'id_cliente', 'titulo', 'destino', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'id', 'codigo_cotacao', 'id_cliente', 'id_lead', 'titulo', 'destino',
+          'data_ida', 'data_volta', 'qtd_passageiros', 'observacoes_comerciais',
+          'validade_ate', 'status', 'id_opcao_escolhida', 'id_venda_convertida',
+          'chave_idempotencia_conversao', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isNonEmptyStr(data.codigo_cotacao, 40) &&
+        isValidId(data.id_cliente) &&
+        isOptStr(data, 'id_lead', 128) &&
+        isNonEmptyStr(data.titulo, 200) &&
+        isNonEmptyStr(data.destino, 160) &&
+        isOptStr(data, 'data_ida', 24) &&
+        isOptStr(data, 'data_volta', 24) &&
+        isOptIntNonNeg(data, 'qtd_passageiros') &&
+        isOptStr(data, 'observacoes_comerciais', 2000) &&
+        isOptStr(data, 'validade_ate', 24) &&
+        data.status in ['RASCUNHO', 'ENVIADA', 'APROVADA', 'EM_CONVERSAO', 'CONVERTIDA', 'RECUSADA', 'EXPIRADA', 'CANCELADA'] &&
+        isOptStr(data, 'id_opcao_escolhida', 128) &&
+        isOptStr(data, 'id_venda_convertida', 128) &&
+        isOptStr(data, 'chave_idempotencia_conversao', 160) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidCotacaoOpcao(data) {
+      return data.keys().hasAll(['id', 'id_cotacao', 'titulo_opcao', 'valor_venda_total_centavos', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'id', 'id_cotacao', 'ordem', 'titulo_opcao', 'id_produto', 'id_fornecedor',
+          'hospedagem_nome', 'regime_hospedagem', 'transporte_descricao',
+          'custo_fornecedor_centavos', 'taxa_adicional_centavos',
+          'valor_venda_total_centavos', 'comissao_agencia_centavos',
+          'margem_percentual', 'selecionada', 'observacoes', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.id_cotacao) &&
+        isOptIntNonNeg(data, 'ordem') &&
+        isNonEmptyStr(data.titulo_opcao, 200) &&
+        isOptStr(data, 'id_produto', 128) &&
+        isOptStr(data, 'id_fornecedor', 128) &&
+        isOptStr(data, 'hospedagem_nome', 180) &&
+        isOptStr(data, 'regime_hospedagem', 60) &&
+        isOptStr(data, 'transporte_descricao', 300) &&
+        isOptIntNonNeg(data, 'custo_fornecedor_centavos') &&
+        isOptIntNonNeg(data, 'taxa_adicional_centavos') &&
+        data.valor_venda_total_centavos is int && data.valor_venda_total_centavos >= 0 &&
+        isOptIntAny(data, 'comissao_agencia_centavos') &&
+        isOptNumberNonNeg(data, 'margem_percentual') &&
+        isOptBool(data, 'selecionada') &&
+        isOptStr(data, 'observacoes', 1000) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidVenda(data) {
+      return data.keys().hasAll(['id', 'codigo_venda', 'id_cliente_comprador', 'titulo_pacote', 'valor_venda_liquido_centavos', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'id', 'codigo_venda', 'id_cliente_comprador', 'id_fornecedor', 'id_produto',
+          'id_cotacao', 'id_lead', 'titulo_pacote', 'destino', 'data_ida', 'data_volta',
+          'localizador_fornecedor', 'qtd_passageiros', 'valor_venda_bruto_centavos', 'desconto_centavos',
+          'valor_venda_liquido_centavos', 'custo_fornecedor_centavos',
+          'comissao_agencia_centavos', 'margem_percentual', 'valor_recebido_cliente_centavos',
+          'saldo_receber_cliente_centavos', 'valor_repassado_fornecedor_centavos',
+          'forma_recebimento_padrao', 'status', 'chave_idempotencia', 'observacoes',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isNonEmptyStr(data.codigo_venda, 40) &&
+        isValidId(data.id_cliente_comprador) &&
+        isOptStr(data, 'id_fornecedor', 128) &&
+        isOptStr(data, 'id_produto', 128) &&
+        isOptStr(data, 'id_cotacao', 128) &&
+        isOptStr(data, 'id_lead', 128) &&
+        isNonEmptyStr(data.titulo_pacote, 200) &&
+        isOptStr(data, 'destino', 160) &&
+        isOptStr(data, 'data_ida', 24) &&
+        isOptStr(data, 'data_volta', 24) &&
+        isOptStr(data, 'localizador_fornecedor', 80) &&
+        isOptIntNonNeg(data, 'qtd_passageiros') &&
+        isOptIntNonNeg(data, 'valor_venda_bruto_centavos') &&
+        isOptIntNonNeg(data, 'desconto_centavos') &&
+        data.valor_venda_liquido_centavos is int && data.valor_venda_liquido_centavos >= 0 &&
+        isOptIntNonNeg(data, 'custo_fornecedor_centavos') &&
+        isOptIntAny(data, 'comissao_agencia_centavos') &&
+        isOptNumberNonNeg(data, 'margem_percentual') &&
+        isOptIntNonNeg(data, 'valor_recebido_cliente_centavos') &&
+        isOptIntNonNeg(data, 'saldo_receber_cliente_centavos') &&
+        isOptIntNonNeg(data, 'valor_repassado_fornecedor_centavos') &&
+        isOptStr(data, 'forma_recebimento_padrao', 60) &&
+        data.status in ['AGUARDANDO_EMISSAO', 'EMITIDA', 'CONCLUIDA', 'CANCELADA'] &&
+        isOptStr(data, 'chave_idempotencia', 160) &&
+        isOptStr(data, 'observacoes', 1000) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidVendaPassageiro(data) {
+      return data.keys().hasAll(['id', 'id_venda', 'id_cliente', 'nome_passageiro', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'id_venda', 'id_cliente', 'nome_passageiro', 'documento_mascarado', 'updatedAt']) &&
+        isValidId(data.id) &&
+        isValidId(data.id_venda) &&
+        isValidId(data.id_cliente) &&
+        isNonEmptyStr(data.nome_passageiro, 160) &&
+        isOptStr(data, 'documento_mascarado', 40) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidConfiguracao(data) {
+      return data.keys().hasAll(['id', 'chave', 'valor', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'chave', 'valor', 'tipo_valor', 'descricao', 'categoria', 'editavel_ui', 'status', 'atualizado_por', 'updatedAt']) &&
+        isValidId(data.id) &&
+        isNonEmptyStr(data.chave, 100) &&
+        data.valor is string && data.valor.size() <= 4000 &&
+        isOptStr(data, 'tipo_valor', 40) &&
+        isOptStr(data, 'descricao', 300) &&
+        isOptStr(data, 'categoria', 60) &&
+        isOptBool(data, 'editavel_ui') &&
+        isOptStr(data, 'status', 30) &&
+        isOptStr(data, 'atualizado_por', 180) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAuditoria(data) {
+      return data.keys().hasAll(['id', 'usuario_id', 'usuario_uid', 'acao', 'aba_entidade', 'id_entidade', 'data_hora', 'createdAt']) &&
+        data.keys().hasOnly([
+          'id', 'usuario_id', 'usuario_uid', 'usuario_email', 'acao', 'aba_entidade',
+          'id_entidade', 'motivo', 'dados_antes', 'dados_depois', 'hash_anterior',
+          'hash_atual', 'data_hora', 'createdAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.usuario_id) &&
+        data.usuario_uid == request.auth.uid &&
+        isOptStr(data, 'usuario_email', 180) &&
+        isNonEmptyStr(data.acao, 80) &&
+        isNonEmptyStr(data.aba_entidade, 80) &&
+        isNonEmptyStr(data.id_entidade, 128) &&
+        isOptStr(data, 'motivo', 500) &&
+        isOptStr(data, 'dados_antes', 8000) &&
+        isOptStr(data, 'dados_depois', 8000) &&
+        isOptStr(data, 'hash_anterior', 128) &&
+        isOptStr(data, 'hash_atual', 128) &&
+        isNonEmptyStr(data.data_hora, 40) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidNotificacao(data) {
+      return data.keys().hasAll(['id', 'tipo', 'titulo', 'severidade', 'lida', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'tipo', 'titulo', 'mensagem', 'severidade', 'destino_rota', 'id_referencia', 'lida', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        isNonEmptyStr(data.tipo, 60) &&
+        isNonEmptyStr(data.titulo, 200) &&
+        isOptStr(data, 'mensagem', 1000) &&
+        data.severidade in ['INFO', 'ALTA', 'MEDIA', 'BAIXA', 'CRITICA'] &&
+        isOptStr(data, 'destino_rota', 80) &&
+        isOptStr(data, 'id_referencia', 128) &&
+        data.lida is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidMetaContador(data) {
+      return data.keys().hasAll(['id', 'proximo_numero', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'proximo_numero', 'updatedAt']) &&
+        isValidId(data.id) &&
+        data.proximo_numero is int && data.proximo_numero >= 1 &&
+        data.updatedAt is timestamp;
+    }
+
+    // =========================================================================
+    // 4. Healthcheck Path (Connectivity Diagnostic)
+    // =========================================================================
+    match /test/connection {
+      allow get: if isEmailVerifiedSignedIn();
+      allow list, write: if false;
+    }
+
+    // =========================================================================
+    // 5. Usuários, Perfis, Permissões e Índice UID
+    // =========================================================================
+    match /usuarios/{usuarioId} {
+      allow get: if isValidId(usuarioId) && (
+        isAdmin() ||
+        (isEmailVerifiedSignedIn() && existing().email == authEmailLower())
+      );
+      allow list: if isAdmin() || (isEmailVerifiedSignedIn() && resource.data.email == authEmailLower());
+
+      allow create: if isValidId(usuarioId) &&
+        isValidUsuario(incoming()) &&
+        incoming().id == usuarioId &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time && (
+          (isMasterBootstrap() && incoming().email == 'vinyalonso3@gmail.com' && incoming().perfil == 'PROPRIETARIO_MASTER') ||
+          (isAdmin() && (incoming().perfil != 'PROPRIETARIO_MASTER' || isMasterOwner()))
+        );
+
+      allow update: if isValidId(usuarioId) &&
+        isEmailVerifiedSignedIn() &&
+        isValidUsuario(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          (isAdmin() && (
+            existing().perfil != 'PROPRIETARIO_MASTER' ||
+            (isMasterOwner() && incoming().perfil == 'PROPRIETARIO_MASTER' && incoming().ativo == true)
+          )) ||
+          (
+            isActiveMember() &&
+            existing().email == authEmailLower() &&
+            incoming().perfil == existing().perfil &&
+            incoming().ativo == existing().ativo &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['firebase_uid', 'ultimo_login_em', 'updatedAt'])
+          )
+        );
+
+      allow delete: if false;
+    }
+
+    match /auth_uid_index/{uid} {
+      allow get: if isValidId(uid) && isEmailVerifiedSignedIn() && (uid == request.auth.uid || isAdmin());
+      allow list: if isAdmin() && resource.data.uid is string;
+
+      allow create: if isValidId(uid) &&
+        isEmailVerifiedSignedIn() &&
+        uid == request.auth.uid &&
+        isValidAuthUidIndex(incoming()) &&
+        incoming().uid == uid &&
+        incoming().email == authEmailLower() &&
+        incoming().createdAt == request.time &&
+        existsAfter(/databases/$(database)/documents/usuarios/$(incoming().id_usuario)) &&
+        getAfter(/databases/$(database)/documents/usuarios/$(incoming().id_usuario)).data.email == authEmailLower() &&
+        getAfter(/databases/$(database)/documents/usuarios/$(incoming().id_usuario)).data.ativo == true;
+
+      allow update: if isValidId(uid) &&
+        isAdmin() &&
+        isValidAuthUidIndex(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt;
+
+      allow delete: if isValidId(uid) && isAdmin();
+    }
+
+    match /perfis/{perfilId} {
+      allow get: if isValidId(perfilId) && isActiveMember();
+      allow list: if isActiveMember() && resource.data.id is string;
+      allow create, update: if isValidId(perfilId) &&
+        (isAdmin() || isMasterBootstrap()) &&
+        isValidPerfil(incoming()) &&
+        incoming().id == perfilId &&
+        incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    match /permissoes/{permissaoId} {
+      allow get: if isValidId(permissaoId) && isActiveMember();
+      allow list: if isActiveMember() && resource.data.id is string;
+      allow create, update: if isValidId(permissaoId) &&
+        (isAdmin() || isMasterBootstrap()) &&
+        isValidPermissao(incoming()) &&
+        incoming().id == permissaoId &&
+        incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    // =========================================================================
+    // 6. Clientes, Passageiros, Dependentes & PII Sensível (LGPD)
+    // =========================================================================
+    match /clientes/{clienteId} {
+      allow get: if isValidId(clienteId) && isActiveMember();
+      allow list: if isActiveMember() && resource.data.id is string;
+
+      allow create: if isValidId(clienteId) &&
+        canWriteOperations() &&
+        isValidCliente(incoming()) &&
+        incoming().id == clienteId &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isValidId(clienteId) &&
+        canWriteOperations() &&
+        isValidCliente(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() ||
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'nome_completo', 'cpf_mascarado', 'rg_mascarado', 'data_nascimento',
+            'telefone_whatsapp', 'email', 'cidade_uf', 'endereco', 'observacoes',
+            'origem_cadastro', 'origem_contato', 'base_legal_tratamento',
+            'finalidade_tratamento', 'consentimento_marketing', 'eh_cliente_principal',
+            'eh_passageiro', 'eh_lead', 'anonimizado', 'data_anonimizacao', 'status',
+            'updatedAt'
+          ])
+        );
+
+      allow delete: if false;
+    }
+
+    match /clientes_sensivel/{clienteId} {
+      allow get: if isValidId(clienteId) && canReadFullDocs();
+      allow list: if canReadFullDocs() && resource.data.id is string;
+      allow create, update: if isValidId(clienteId) &&
+        canWriteOperations() &&
+        isValidClienteSensivel(incoming()) &&
+        incoming().id == clienteId &&
+        incoming().id_cliente == clienteId &&
+        incoming().updatedAt == request.time &&
+        existsAfter(/databases/$(database)/documents/clientes/$(clienteId));
+      allow delete: if isValidId(clienteId) && isPartnerOrAdmin();
+    }
+
+    match /passageiros/{passageiroId} {
+      allow get: if isValidId(passageiroId) && isActiveMember();
+      allow list: if isActiveMember() && resource.data.id is string;
+
+      allow create: if isValidId(passageiroId) &&
+        canWriteOperations() &&
+        isValidPassageiro(incoming()) &&
+        incoming().id == passageiroId &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isValidId(passageiroId) &&
+        canWriteOperations() &&
+        isValidPassageiro(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() ||
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'id_cliente', 'id_responsavel_financeiro', 'papel_vinculo', 'nome_completo',
+            'data_nascimento', 'categoria_etaria', 'crianca_colo', 'documento_tipo',
+            'orgao_emissor', 'documento_mascarado', 'telefone', 'ponto_embarque_padrao',
+            'necessidade_especial', 'contato_emergencia', 'contato_emergencia_nome',
+            'contato_emergencia_telefone', 'possui_observacao_embarque',
+            'base_legal_tratamento', 'finalidade_tratamento', 'consentimento_marketing',
+            'status', 'updatedAt'
+          ])
+        );
+
+      allow delete: if false;
+    }
+
+    match /passageiros_sensivel/{passageiroId} {
+      allow get: if isValidId(passageiroId) && (canReadFullDocs() || canReadSensitiveNotes());
+      allow list: if (canReadFullDocs() || canReadSensitiveNotes()) && resource.data.id is string;
+      allow create, update: if isValidId(passageiroId) &&
+        canWriteOperations() &&
+        isValidPassageiroSensivel(incoming()) &&
+        incoming().id == passageiroId &&
+        incoming().id_passageiro == passageiroId &&
+        incoming().updatedAt == request.time &&
+        existsAfter(/databases/$(database)/documents/passageiros/$(passageiroId));
+      allow delete: if isValidId(passageiroId) && isPartnerOrAdmin();
+    }
+
+    match /dependentes/{dependenteId} {
+      allow get: if isValidId(dependenteId) && isActiveMember();
+      allow list: if isActiveMember() && resource.data.id is string;
+
+      allow create: if isValidId(dependenteId) &&
+        canWriteOperations() &&
+        isValidDependente(incoming()) &&
+        incoming().id == dependenteId &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        existsAfter(/databases/$(database)/documents/clientes/$(incoming().id_cliente_titular));
+
+      allow update: if isValidId(dependenteId) &&
+        canWriteOperations() &&
+        isValidDependente(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().id_cliente_titular == existing().id_cliente_titular &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() ||
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'id_passageiro', 'nome_completo', 'parentesco', 'data_nascimento',
+            'crianca_colo', 'documento_tipo', 'documento_mascarado', 'status', 'updatedAt'
+          ])
+        );
+
+      allow delete: if isValidId(dependenteId) && isPartnerOrAdmin();
+    }
+
+    // =========================================================================
+    // 7. Fornecedores, Operadoras, Veículos e Pontos de Embarque
+    // =========================================================================
+    match /fornecedores/{fornecedorId} {
+      allow get: if isValidId(fornecedorId) && isActiveMember();
+      allow list: if isActiveMember() && resource.data.id is string;
+
+      allow create: if isValidId(fornecedorId) &&
+        canWriteOperations() &&
+        isValidFornecedor(incoming()) &&
+        incoming().id == fornecedorId &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isValidId(fornecedorId) &&
+        canWriteOperations() &&
+        isValidFornecedor(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() ||
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'razao_social_ou_nome', 'nome_fantasia', 'tipo_pessoa',
+            'documento_mascarado', 'categoria', 'telefone_principal', 'email',
+            'cidade_uf', 'observacoes', 'status', 'updatedAt'
+          ])
+        );
+
+      allow delete: if false;
+    }
+
+    match /fornecedores_sensivel/{fornecedorId} {
+      allow get: if isValidId(fornecedorId) && (canReadFullDocs() || canReadFinance());
+      allow list: if (canReadFullDocs() || canReadFinance()) && resource.data.id is string;
+      allow create, update: if isValidId(fornecedorId) &&
+        (canWriteOperations() || canWriteFinance()) &&
+        isValidFornecedorSensivel(incoming()) &&
+        incoming().id == fornecedorId &&
+        incoming().id_fornecedor == fornecedorId &&
+        incoming().updatedAt == request.time &&
+        existsAfter(/databases/$(database)/documents/fornecedores/$(fornecedorId));
+      allow delete: if isValidId(fornecedorId) && isPartnerOrAdmin();
+    }
+
+    match /operadoras/{operadoraId} {
+      allow get: if isValidId(operadoraId) && isActiveMember();
+      allow list: if isActiveMember() && resource.data.id is string;
+      allow create: if isValidId(operadoraId) &&
+        canWriteOperations() &&
+        isValidOperadora(incoming()) &&
+        incoming().id == operadoraId &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(operadoraId) &&
+        canWriteOperations() &&
+        isValidOperadora(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() ||
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'id_fornecedor', 'nome', 'comissao_padrao_pct', 'prazo_repasse_dias',
+            'contato_comercial', 'observacoes', 'status', 'updatedAt'
+          ])
+        );
+      allow delete: if false;
+    }
+
+    match /veiculos/{veiculoId} {
+      allow get: if isValidId(veiculoId) && isActiveMember();
+      allow list: if isActiveMember() && resource.data.id is string;
+      allow create: if isValidId(veiculoId) &&
+        canWriteOperations() &&
+        isValidVeiculo(incoming()) &&
+        incoming().id == veiculoId &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(veiculoId) &&
+        canWriteOperations() &&
+        isValidVeiculo(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() ||
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'id_fornecedor', 'codigo_modelo', 'nome_identificacao', 'tipo_transporte',
+            'capacidade_legal_passageiros', 'qtd_assentos_fisicos_passageiros',
+            'qtd_assentos_tripulacao_cabine', 'qtd_andares', 'layout_mapa_json',
+            'possui_ar_condicionado', 'possui_sanitario', 'possui_wifi', 'placa',
+            'observacoes', 'status', 'updatedAt'
+          ])
+        );
+      allow delete: if false;
+    }
+
+    match /pontos_embarque/{pontoId} {
+      allow get: if isValidId(pontoId) && isActiveMember();
+      allow list: if isActiveMember() && resource.data.id is string;
+      allow create: if isValidId(pontoId) &&
+        canWriteOperations() &&
+        isValidPontoEmbarque(incoming()) &&
+        incoming().id == pontoId &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(pontoId) &&
+        canWriteOperations() &&
+        isValidPontoEmbarque(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() ||
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'nome_ponto', 'cidade', 'uf', 'endereco_completo', 'ponto_referencia',
+            'link_mapa', 'status', 'updatedAt'
+          ])
+        );
+      allow delete: if false;
+    }
+
+    // =========================================================================
+    // 8. Excursões, Assentos, Reservas, Passageiros, Participantes e Espera
+    // =========================================================================
+    match /excursoes/{excursaoId} {
+      allow get: if isValidId(excursaoId) && isActiveMember();
+      allow list: if isActiveMember() && resource.data.id is string;
+
+      allow create: if isValidId(excursaoId) &&
+        canWriteOperations() &&
+        isValidExcursao(incoming()) &&
+        incoming().id == excursaoId &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isValidId(excursaoId) &&
+        isActiveMember() &&
+        isValidExcursao(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (existing().status != 'CANCELADA' || isAdmin()) && (
+          isAdmin() ||
+          (canWriteOperations() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'titulo', 'destino', 'uf_destino', 'categoria', 'tipo_excursao', 'modalidade',
+            'data_saida', 'hora_saida', 'data_retorno', 'hora_retorno', 'qtd_dias', 'qtd_noites',
+            'inclui_hospedagem_passageiros', 'regime_hospedagem_padrao', 'id_veiculo',
+            'tipo_transporte', 'equipe_motorista_responsavel', 'equipe_demais_integrantes',
+            'observacoes_regras_especificas', 'capacidade_legal_passageiros',
+            'qtd_assentos_fisicos_passageiros', 'qtd_assentos_bloqueados',
+            'assentos_reservados_count', 'qtd_minima_viabilidade', 'qtd_base_planejada',
+            'preco_venda_padrao_centavos', 'sinal_minimo_percentual', 'data_limite_quitacao',
+            'local_embarque_principal', 'descricao_comercial', 'regras_cancelamento',
+            'status', 'updatedAt'
+          ])) ||
+          (canWriteFinance() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'status', 'updatedAt'
+          ]))
+        );
+
+      allow delete: if false;
+    }
+
+    match /assentos/{assentoId} {
+      allow get: if isValidId(assentoId) && isActiveMember();
+      allow list: if isActiveMember() && resource.data.id_excursao is string;
+
+      allow create: if isValidId(assentoId) &&
+        canWriteOperations() &&
+        isValidAssento(incoming()) &&
+        incoming().id == assentoId &&
+        incoming().updatedAt == request.time &&
+        existsAfter(/databases/$(database)/documents/excursoes/$(incoming().id_excursao));
+
+      allow update: if isValidId(assentoId) &&
+        canWriteOperations() &&
+        isValidAssento(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().id_excursao == existing().id_excursao &&
+        incoming().updatedAt == request.time &&
+        (
+          !(incoming().status_assento in ['PRE_RESERVADO', 'CONFIRMADO']) ||
+          (
+            ('id_reserva_atual' in incoming()) &&
+            incoming().id_reserva_atual.size() >= 1 &&
+            existsAfter(/databases/$(database)/documents/reservas/$(incoming().id_reserva_atual))
+          )
+        ) && (
+          isAdmin() ||
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'status_assento', 'tipo_bloqueio', 'id_reserva_atual', 'id_passageiro_atual',
+            'motivo_bloqueio', 'fileira', 'posicao_layout', 'tipo_assento', 'updatedAt'
+          ])
+        );
+
+      allow delete: if isValidId(assentoId) && (isPartnerOrAdmin() || (canWriteOperations() && existing().status_assento == 'LIVRE'));
+    }
+
+    match /reservas/{reservaId} {
+      allow get: if isValidId(reservaId) && isActiveMember();
+      allow list: if isActiveMember() && resource.data.id is string;
+
+      allow create: if isValidId(reservaId) &&
+        canWriteOperations() &&
+        isValidReserva(incoming()) &&
+        incoming().id == reservaId &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        existsAfter(/databases/$(database)/documents/excursoes/$(incoming().id_excursao)) &&
+        existsAfter(/databases/$(database)/documents/clientes/$(incoming().id_cliente_titular));
+
+      allow update: if isValidId(reservaId) &&
+        isActiveMember() &&
+        isValidReserva(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().id_excursao == existing().id_excursao &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (existing().status_reserva != 'CANCELADA' || isAdmin()) && (
+          isAdmin() ||
+          (canWriteOperations() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'quantidade_assentos', 'valor_total_centavos', 'desconto_centavos', 'motivo_desconto',
+            'valor_liquido_centavos', 'valor_sinal_previsto_centavos', 'canal_venda',
+            'forma_pagamento_prevista', 'condicao_comercial', 'regra_cancelamento_aplicada',
+            'valor_multa_retida_centavos', 'status_reserva', 'expira_em', 'data_reserva',
+            'motivo_cancelamento', 'observacoes', 'updatedAt'
+          ])) ||
+          (canWriteFinance() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'valor_pago_centavos', 'saldo_pendente_centavos', 'regra_cancelamento_aplicada',
+            'valor_multa_retida_centavos', 'status_reserva', 'status_financeiro', 'updatedAt'
+          ]))
+        );
+
+      allow delete: if false;
+    }
+
+    match /reserva_passageiros/{itemId} {
+      allow get: if isValidId(itemId) && isActiveMember();
+      allow list: if isActiveMember() && resource.data.id_excursao is string;
+
+      allow create: if isValidId(itemId) &&
+        canWriteOperations() &&
+        isValidReservaPassageiro(incoming()) &&
+        incoming().id == itemId &&
+        incoming().updatedAt == request.time &&
+        existsAfter(/databases/$(database)/documents/reservas/$(incoming().id_reserva));
+
+      allow update: if isValidId(itemId) &&
+        canWriteOperations() &&
+        isValidReservaPassageiro(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().id_reserva == existing().id_reserva &&
+        incoming().updatedAt == request.time && (
+          isAdmin() ||
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'id_assento', 'numero_assento', 'id_ponto_embarque', 'categoria_tarifa',
+            'ocupa_assento', 'crianca_colo', 'valor_individual_centavos', 'embarcou_ida',
+            'horario_embarque_ida', 'retorno_ok', 'horario_retorno', 'status_checkin',
+            'observacao_embarque', 'status', 'updatedAt'
+          ])
+        );
+
+      allow delete: if isValidId(itemId) && isAdmin();
+    }
+
+    match /participantes/{participanteId} {
+      allow get: if isValidId(participanteId) && isActiveMember();
+      allow list: if isActiveMember() && resource.data.id_excursao is string;
+      allow create, update: if isValidId(participanteId) &&
+        canWriteOperations() &&
+        isValidParticipante(incoming()) &&
+        incoming().id == participanteId &&
+        incoming().updatedAt == request.time;
+      allow delete: if isValidId(participanteId) && isAdmin();
+    }
+
+    match /lista_espera/{itemId} {
+      allow get: if isValidId(itemId) && isActiveMember();
+      allow list: if isActiveMember() && resource.data.id_excursao is string;
+      allow create: if isValidId(itemId) &&
+        canWriteOperations() &&
+        isValidListaEspera(incoming()) &&
+        incoming().id == itemId &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(itemId) &&
+        canWriteOperations() &&
+        isValidListaEspera(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() ||
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'qtd_vagas_desejadas', 'prioridade', 'data_notificacao_vaga',
+            'expira_oferta_em', 'id_reserva_convertida', 'observacoes', 'status', 'updatedAt'
+          ])
+        );
+      allow delete: if isValidId(itemId) && isPartnerOrAdmin();
+    }
+
+    match /excursao_roteiro/{itemId} {
+      allow get: if isValidId(itemId) && isActiveMember();
+      allow list: if isActiveMember() && resource.data.id_excursao is string;
+      allow create, update: if isValidId(itemId) &&
+        canWriteOperations() &&
+        isValidExcursaoRoteiro(incoming()) &&
+        incoming().id == itemId &&
+        incoming().updatedAt == request.time;
+      allow delete: if isValidId(itemId) && canWriteOperations();
+    }
+
+    match /excursao_servicos/{itemId} {
+      allow get: if isValidId(itemId) && isActiveMember();
+      allow list: if isActiveMember() && resource.data.id_excursao is string;
+      allow create, update: if isValidId(itemId) &&
+        canWriteOperations() &&
+        isValidExcursaoServico(incoming()) &&
+        incoming().id == itemId &&
+        incoming().updatedAt == request.time;
+      allow delete: if isValidId(itemId) && canWriteOperations();
+    }
+
+    match /embarques/{itemId} {
+      allow get: if isValidId(itemId) && isActiveMember();
+      allow list: if isActiveMember() && resource.data.id_excursao is string;
+      allow create, update: if isValidId(itemId) &&
+        canWriteOperations() &&
+        isValidEmbarqueExcursao(incoming()) &&
+        incoming().id == itemId &&
+        incoming().updatedAt == request.time;
+      allow delete: if isValidId(itemId) && canWriteOperations();
+    }
+
+    // =========================================================================
+    // 9. Módulo Financeiro (Acesso Estrito — Negado para OPERACIONAL e CONSULTA)
+    // =========================================================================
+    match /categorias_financeiras/{categoriaId} {
+      allow get: if isValidId(categoriaId) && isActiveMember();
+      allow list: if isActiveMember() && resource.data.id is string;
+      allow create, update: if isValidId(categoriaId) &&
+        (canWriteFinance() || isMasterBootstrap()) &&
+        isValidCategoriaFinanceira(incoming()) &&
+        incoming().id == categoriaId &&
+        incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    match /pagamentos/{pagamentoId} {
+      allow get: if isValidId(pagamentoId) && canReadFinance();
+      allow list: if canReadFinance() && resource.data.id is string;
+
+      allow create: if isValidId(pagamentoId) &&
+        canWriteFinance() &&
+        isValidPagamento(incoming()) &&
+        incoming().id == pagamentoId &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isValidId(pagamentoId) &&
+        canWriteFinance() &&
+        isValidPagamento(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (existing().status_pagamento != 'ESTORNADO' || isAdmin()) && (
+          isAdmin() ||
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'taxa_operadora_centavos', 'valor_liquido_centavos', 'qtd_parcelas_maquininha',
+            'situacao_liquidacao', 'data_prevista_liquidacao', 'data_liquidacao_efetiva',
+            'status_pagamento', 'data_pagamento', 'forma_pagamento', 'referencia_externa',
+            'observacoes', 'updatedAt'
+          ])
+        );
+
+      allow delete: if false;
+    }
+
+    match /parcelas/{parcelaId} {
+      allow get: if isValidId(parcelaId) && canReadFinance();
+      allow list: if canReadFinance() && resource.data.id is string;
+      allow create, update: if isValidId(parcelaId) &&
+        canWriteFinance() &&
+        isValidParcela(incoming()) &&
+        incoming().id == parcelaId &&
+        incoming().updatedAt == request.time;
+      allow delete: if isValidId(parcelaId) && isAdmin();
+    }
+
+    match /alocacoes_pagamento/{alocacaoId} {
+      allow get: if isValidId(alocacaoId) && canReadFinance();
+      allow list: if canReadFinance() && resource.data.id is string;
+      allow create, update: if isValidId(alocacaoId) &&
+        canWriteFinance() &&
+        isValidAlocacaoPagamento(incoming()) &&
+        incoming().id == alocacaoId &&
+        incoming().updatedAt == request.time &&
+        existsAfter(/databases/$(database)/documents/pagamentos/$(incoming().id_pagamento)) &&
+        existsAfter(/databases/$(database)/documents/parcelas/$(incoming().id_parcela));
+      allow delete: if false;
+    }
+
+    match /estornos_pagamentos/{estornoId} {
+      allow get: if isValidId(estornoId) && canReadFinance();
+      allow list: if canReadFinance() && resource.data.id is string;
+      allow create: if isValidId(estornoId) &&
+        canWriteFinance() &&
+        isValidEstornoPagamento(incoming()) &&
+        incoming().id == estornoId &&
+        incoming().createdAt == request.time &&
+        existsAfter(/databases/$(database)/documents/pagamentos/$(incoming().id_pagamento));
+      allow update, delete: if false;
+    }
+
+    match /despesas/{despesaId} {
+      allow get: if isValidId(despesaId) && canReadFinance();
+      allow list: if canReadFinance() && resource.data.id is string;
+
+      allow create: if isValidId(despesaId) &&
+        canWriteFinance() &&
+        isValidDespesa(incoming()) &&
+        incoming().id == despesaId &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isValidId(despesaId) &&
+        canWriteFinance() &&
+        isValidDespesa(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (existing().status_pagamento != 'CANCELADA' || isAdmin()) && (
+          isAdmin() ||
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'id_fornecedor', 'id_custo_planejado', 'id_categoria', 'tipo_custo', 'categoria',
+            'descricao', 'fornecedor_avulso_nome', 'numero_documento_fiscal', 'data_contratacao',
+            'data_competencia', 'valor_previsto_centavos', 'valor_real_centavos',
+            'valor_pago_centavos', 'status_pagamento', 'data_vencimento', 'observacoes', 'updatedAt'
+          ])
+        );
+
+      allow delete: if false;
+    }
+
+    match /pagamentos_despesas/{pagamentoId} {
+      allow get: if isValidId(pagamentoId) && canReadFinance();
+      allow list: if canReadFinance() && resource.data.id is string;
+      allow create: if isValidId(pagamentoId) &&
+        canWriteFinance() &&
+        isValidPagamentoDespesa(incoming()) &&
+        incoming().id == pagamentoId &&
+        incoming().createdAt == request.time &&
+        existsAfter(/databases/$(database)/documents/despesas/$(incoming().id_despesa));
+      allow update, delete: if false;
+    }
+
+    match /custos/{custoId} {
+      allow get: if isValidId(custoId) && canReadFinance();
+      allow list: if canReadFinance() && resource.data.id_excursao is string;
+      allow create, update: if isValidId(custoId) &&
+        canWriteFinance() &&
+        isValidCustoExcursao(incoming()) &&
+        incoming().id == custoId &&
+        incoming().updatedAt == request.time;
+      allow delete: if isValidId(custoId) && canWriteFinance();
+    }
+
+    match /receitas/{receitaId} {
+      allow get: if isValidId(receitaId) && canReadFinance();
+      allow list: if canReadFinance() && resource.data.id is string;
+      allow create: if isValidId(receitaId) &&
+        canWriteFinance() &&
+        isValidReceita(incoming()) &&
+        incoming().id == receitaId &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(receitaId) &&
+        canWriteFinance() &&
+        isValidReceita(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['valor_centavos', 'valor_recebido_centavos', 'status', 'descricao', 'updatedAt'])
+        );
+      allow delete: if false;
+    }
+
+    match /fluxo_caixa/{movimentoId} {
+      allow get: if isValidId(movimentoId) && canReadFinance();
+      allow list: if canReadFinance() && resource.data.id is string;
+      allow create: if isValidId(movimentoId) &&
+        canWriteFinance() &&
+        isValidFluxoCaixa(incoming()) &&
+        incoming().id == movimentoId &&
+        incoming().createdAt == request.time;
+      allow update: if isValidId(movimentoId) &&
+        isAdmin() &&
+        isValidFluxoCaixa(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().createdAt == existing().createdAt;
+      allow delete: if isValidId(movimentoId) && isAdmin();
+    }
+
+    match /lancamentos_financeiros/{lancamentoId} {
+      allow get: if isValidId(lancamentoId) && canReadFinance();
+      allow list: if canReadFinance() && resource.data.id is string;
+
+      allow create: if isValidId(lancamentoId) &&
+        canWriteFinance() &&
+        isValidLancamentoFinanceiro(incoming()) &&
+        incoming().id == lancamentoId &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isValidId(lancamentoId) &&
+        canWriteFinance() &&
+        isValidLancamentoFinanceiro(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (existing().status != 'CANCELADO' || isAdmin()) && (
+          isAdmin() ||
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'valor_centavos', 'valor_liquidado_centavos', 'data_vencimento',
+            'data_liquidacao', 'forma_pagamento', 'comprovante_referencia', 'observacoes', 'status', 'updatedAt'
+          ])
+        );
+
+      allow delete: if false;
+    }
+
+    match /simulacoes_ocupacao/{simulacaoId} {
+      allow get: if isValidId(simulacaoId) && canReadFinance();
+      allow list: if canReadFinance() && resource.data.id_excursao is string;
+      allow create: if isValidId(simulacaoId) &&
+        canWriteFinance() &&
+        isValidSimulacaoOcupacao(incoming()) &&
+        incoming().id == simulacaoId &&
+        incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isValidId(simulacaoId) && canWriteFinance();
+    }
+
+    // =========================================================================
+    // 10. Agência Comercial: Produtos, Pacotes, Serviços, CRM, Cotações, Vendas
+    // =========================================================================
+    match /produtos/{produtoId} {
+      allow get: if isValidId(produtoId) && isActiveMember();
+      allow list: if isActiveMember() && resource.data.id is string;
+      allow create: if isValidId(produtoId) &&
+        canWriteSales() &&
+        isValidProduto(incoming()) &&
+        incoming().id == produtoId &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(produtoId) &&
+        canWriteSales() &&
+        isValidProduto(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() ||
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'titulo', 'categoria', 'destino', 'uf_destino', 'pais_destino',
+            'duracao_dias', 'duracao_noites', 'regime_hospedagem', 'descricao_resumida',
+            'inclusos_texto', 'nao_inclusos_texto', 'texto_divulgacao_whatsapp',
+            'preco_referencia_venda_centavos', 'custo_referencia_fornecedor_centavos',
+            'id_fornecedor_principal', 'status', 'updatedAt'
+          ])
+        );
+      allow delete: if false;
+    }
+
+    match /pacotes/{pacoteId} {
+      allow get: if isValidId(pacoteId) && isActiveMember();
+      allow list: if isActiveMember() && resource.data.id_produto is string;
+      allow create, update: if isValidId(pacoteId) &&
+        canWriteSales() &&
+        isValidPacote(incoming()) &&
+        incoming().id == pacoteId &&
+        incoming().updatedAt == request.time &&
+        existsAfter(/databases/$(database)/documents/produtos/$(incoming().id_produto));
+      allow delete: if isValidId(pacoteId) && canWriteSales();
+    }
+
+    match /servicos/{servicoId} {
+      allow get: if isValidId(servicoId) && isActiveMember();
+      allow list: if isActiveMember() && resource.data.id is string;
+      allow create, update: if isValidId(servicoId) &&
+        canWriteSales() &&
+        isValidServicoCatalogo(incoming()) &&
+        incoming().id == servicoId &&
+        incoming().updatedAt == request.time;
+      allow delete: if isValidId(servicoId) && canWriteSales();
+    }
+
+    match /crm_leads/{leadId} {
+      allow get: if isValidId(leadId) && isActiveMember();
+      allow list: if isActiveMember() && resource.data.id is string;
+      allow create: if isValidId(leadId) &&
+        canWriteSales() &&
+        isValidCrmLead(incoming()) &&
+        incoming().id == leadId &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        existsAfter(/databases/$(database)/documents/clientes/$(incoming().id_cliente));
+      allow update: if isValidId(leadId) &&
+        canWriteSales() &&
+        isValidCrmLead(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() ||
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'id_cliente', 'titulo_oportunidade', 'tipo_interesse', 'id_produto',
+            'id_excursao', 'destino_interesse', 'data_prevista_viagem', 'qtd_adultos',
+            'qtd_criancas', 'valor_estimado_centavos', 'origem_lead', 'etapa_funil',
+            'prioridade', 'proximo_followup_em', 'motivo_perda', 'observacoes', 'updatedAt'
+          ])
+        );
+      allow delete: if false;
+    }
+
+    match /crm_interacoes/{interacaoId} {
+      allow get: if isValidId(interacaoId) && isActiveMember();
+      allow list: if isActiveMember() && resource.data.id_lead is string;
+      allow create: if isValidId(interacaoId) &&
+        canWriteSales() &&
+        isValidCrmInteracao(incoming()) &&
+        incoming().id == interacaoId &&
+        incoming().createdAt == request.time &&
+        existsAfter(/databases/$(database)/documents/crm_leads/$(incoming().id_lead));
+      allow update, delete: if false;
+    }
+
+    match /crm_tarefas/{tarefaId} {
+      allow get: if isValidId(tarefaId) && isActiveMember();
+      allow list: if isActiveMember() && resource.data.id is string;
+      allow create: if isValidId(tarefaId) &&
+        canWriteSales() &&
+        isValidCrmTarefa(incoming()) &&
+        incoming().id == tarefaId &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(tarefaId) &&
+        canWriteSales() &&
+        isValidCrmTarefa(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() ||
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'titulo', 'descricao', 'data_vencimento', 'prioridade', 'concluida', 'concluida_em', 'updatedAt'
+          ])
+        );
+      allow delete: if isValidId(tarefaId) && canWriteSales();
+    }
+
+    match /cotacoes/{cotacaoId} {
+      allow get: if isValidId(cotacaoId) && isActiveMember();
+      allow list: if isActiveMember() && resource.data.id is string;
+
+      allow create: if isValidId(cotacaoId) &&
+        canWriteSales() &&
+        isValidCotacao(incoming()) &&
+        incoming().id == cotacaoId &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        existsAfter(/databases/$(database)/documents/clientes/$(incoming().id_cliente));
+
+      allow update: if isValidId(cotacaoId) &&
+        canWriteSales() &&
+        isValidCotacao(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (existing().status != 'CONVERTIDA' || isAdmin()) && (
+          isAdmin() ||
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'id_cliente', 'id_lead', 'titulo', 'destino', 'data_ida', 'data_volta',
+            'qtd_passageiros', 'observacoes_comerciais', 'validade_ate', 'status',
+            'id_opcao_escolhida', 'id_venda_convertida', 'chave_idempotencia_conversao',
+            'updatedAt'
+          ])
+        );
+
+      allow delete: if false;
+    }
+
+    match /cotacao_opcoes/{opcaoId} {
+      allow get: if isValidId(opcaoId) && isActiveMember();
+      allow list: if isActiveMember() && resource.data.id_cotacao is string;
+      allow create, update: if isValidId(opcaoId) &&
+        canWriteSales() &&
+        isValidCotacaoOpcao(incoming()) &&
+        incoming().id == opcaoId &&
+        incoming().updatedAt == request.time &&
+        existsAfter(/databases/$(database)/documents/cotacoes/$(incoming().id_cotacao));
+      allow delete: if isValidId(opcaoId) && canWriteSales();
+    }
+
+    match /vendas/{vendaId} {
+      allow get: if isValidId(vendaId) && isActiveMember();
+      allow list: if isActiveMember() && resource.data.id is string;
+
+      allow create: if isValidId(vendaId) &&
+        canWriteSales() &&
+        isValidVenda(incoming()) &&
+        incoming().id == vendaId &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        existsAfter(/databases/$(database)/documents/clientes/$(incoming().id_cliente_comprador)) &&
+        (!('id_cotacao' in incoming()) || incoming().id_cotacao == '' || existsAfter(/databases/$(database)/documents/cotacoes/$(incoming().id_cotacao)));
+
+      allow update: if isValidId(vendaId) &&
+        isActiveMember() &&
+        isValidVenda(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (existing().status != 'CANCELADA' || isAdmin()) && (
+          isAdmin() ||
+          (canWriteSales() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'localizador_fornecedor', 'forma_recebimento_padrao', 'status', 'observacoes', 'updatedAt'
+          ])) ||
+          (canWriteFinance() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'valor_recebido_cliente_centavos', 'saldo_receber_cliente_centavos',
+            'valor_repassado_fornecedor_centavos', 'status', 'updatedAt'
+          ]))
+        );
+
+      allow delete: if false;
+    }
+
+    match /venda_passageiros/{itemId} {
+      allow get: if isValidId(itemId) && isActiveMember();
+      allow list: if isActiveMember() && resource.data.id_venda is string;
+      allow create, update: if isValidId(itemId) &&
+        canWriteSales() &&
+        isValidVendaPassageiro(incoming()) &&
+        incoming().id == itemId &&
+        incoming().updatedAt == request.time &&
+        existsAfter(/databases/$(database)/documents/vendas/$(incoming().id_venda));
+      allow delete: if isValidId(itemId) && canWriteSales();
+    }
+
+    // =========================================================================
+    // 11. Controle: Configurações, Auditoria, Notificações, Contadores
+    // =========================================================================
+    match /configuracoes/{configId} {
+      allow get: if isValidId(configId) && isActiveMember();
+      allow list: if isActiveMember() && resource.data.id is string;
+      allow create, update: if isValidId(configId) &&
+        (isAdmin() || isMasterBootstrap()) &&
+        isValidConfiguracao(incoming()) &&
+        incoming().id == configId &&
+        incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    match /auditoria/{auditId} {
+      allow get: if isValidId(auditId) && canReadAudit();
+      allow list: if canReadAudit() && resource.data.id is string;
+      allow create: if isValidId(auditId) &&
+        isActiveMember() &&
+        isValidAuditoria(incoming()) &&
+        incoming().id == auditId &&
+        incoming().createdAt == request.time;
+      allow update, delete: if false;
+    }
+
+    match /notificacoes/{notificacaoId} {
+      allow get: if isValidId(notificacaoId) && isActiveMember();
+      allow list: if isActiveMember() && resource.data.id is string;
+      allow create: if isValidId(notificacaoId) &&
+        isActiveMember() &&
+        isValidNotificacao(incoming()) &&
+        incoming().id == notificacaoId &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(notificacaoId) &&
+        isActiveMember() &&
+        isValidNotificacao(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['lida', 'updatedAt'])
+        );
+      allow delete: if isValidId(notificacaoId) && isAdmin();
+    }
+
+    match /_meta_contadores/{contadorId} {
+      allow get: if isValidId(contadorId) && isActiveMember();
+      allow list: if isAdmin() && resource.data.id is string;
+      allow create, update: if isValidId(contadorId) &&
+        isActiveMember() &&
+        isValidMetaContador(incoming()) &&
+        incoming().id == contadorId &&
+        incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+  }
+}
