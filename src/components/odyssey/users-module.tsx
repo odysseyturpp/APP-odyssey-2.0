@@ -347,7 +347,7 @@ export function UsersModule({
             <Lock size={28} />
             <h3>Autenticação necessária</h3>
             <p>
-              Entre com uma conta de Administrador para gerenciar usuários e
+              Entre com uma conta autorizada para gerenciar usuários e
               permissões da agência.
             </p>
             {onRequestLogin && (
@@ -369,7 +369,7 @@ export function UsersModule({
           <div>
             <div className="eyebrow">
               <Lock size={14} />
-              CONTROLE DE ACESSO RBAC
+              ACESSO UNIFICADO
             </div>
             <h1>Usuários e permissões</h1>
             <p>Área restrita à administração do Odyssey Tur.</p>
@@ -467,11 +467,11 @@ export function UsersModule({
         </div>
         <div className="metric">
           <div className="metric-label">
-            Administradores ativos
+            Usuários com acesso completo
             <ShieldCheck strokeWidth={1.7} />
           </div>
           <div className="metric-value tabular-nums">{summary.adminsAtivos}</div>
-          <div className="metric-caption">Gestão total do painel</div>
+          <div className="metric-caption">Todos os módulos liberados</div>
         </div>
         <div className="metric">
           <div className="metric-label">
@@ -487,7 +487,7 @@ export function UsersModule({
             <RefreshCw strokeWidth={1.7} />
           </div>
           <div className="metric-value text-[15px]">Firestore</div>
-          <div className="metric-caption">RBAC auditado no backend</div>
+          <div className="metric-caption">Permissões iguais para todos os usuários ativos</div>
         </div>
       </section>
 
@@ -849,9 +849,9 @@ export function UsersModule({
                 );
                 const fullAccess = isFullAccessProfile(item.perfil);
                 const isSelf = user.id === item.id;
-                const canEditRow = !isMasterRow || (isOwner && isSelf);
-                const canResetRow = !isMasterRow || (isOwner && isSelf);
-                const canToggleStatusRow = !isMasterRow;
+                const canEditRow = true;
+                const canResetRow = true;
+                const canToggleStatusRow = true;
                 const isToggling = togglingUserId === item.id;
 
                 return (
