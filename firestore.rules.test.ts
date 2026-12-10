@@ -1,5 +1,5 @@
 /**
- * Suite de validação de segurança das regras Firestore (Dirty Dozen + Matriz RBAC).
+ * Suite de validação de segurança das regras Firestore (Dirty Dozen + acesso unificado).
  *
  * Em ambiente sem emulador Firestore JVM ativo, valida estaticamente:
  * 1) Presença de todas as coleções do `firebase-blueprint.json` no `firestore.rules`.
@@ -91,10 +91,10 @@ const dirtyDozenPayloads: DirtyDozenCase[] = [
   },
   {
     id: 'DD-05',
-    name: 'Financial collection access requires an active authenticated member',
+    name: 'Unauthenticated read on financial collection remains blocked',
     targetCollection: 'pagamentos',
     operation: 'list',
-    payload: { role: 'OPERACIONAL' },
+    payload: { authenticated: false },
     expectedOutcome: 'PERMISSION_DENIED',
     assertRuleProtection: (rules) => {
       assert.match(rules, /function canReadFinance\(\)\s*\{\s*return isActiveMember\(\);\s*\}/);
@@ -103,10 +103,10 @@ const dirtyDozenPayloads: DirtyDozenCase[] = [
   },
   {
     id: 'DD-06',
-    name: 'Operational writes require an active authenticated member',
+    name: 'Unauthenticated write on operations collection remains blocked',
     targetCollection: 'reservas',
     operation: 'create',
-    payload: { role: 'CONSULTA', id: 'res_evil' },
+    payload: { authenticated: false, id: 'res_evil' },
     expectedOutcome: 'PERMISSION_DENIED',
     assertRuleProtection: (rules) => {
       assert.match(rules, /match \/reservas\/\{reservaId\}[\s\S]*allow create:[\s\S]*canWriteOperations\(\)/);
@@ -161,10 +161,10 @@ const dirtyDozenPayloads: DirtyDozenCase[] = [
   },
   {
     id: 'DD-11',
-    name: 'Terminal statuses remain explicitly validated in entity schemas',
+    name: 'Invalid business status remains rejected by entity schema',
     targetCollection: 'cotacoes',
     operation: 'update',
-    payload: { status: 'ENVIADA' },
+    payload: { status: 'STATUS_INVALIDO' },
     expectedOutcome: 'PERMISSION_DENIED',
     assertRuleProtection: (rules) => {
       assert.match(rules, /data\.status in \['RASCUNHO', 'ENVIADA', 'APROVADA'/);
