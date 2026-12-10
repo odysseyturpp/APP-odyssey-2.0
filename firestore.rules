@@ -69,7 +69,7 @@ service cloud.firestore {
     }
 
     function isMasterBootstrap() {
-      return isEmailVerifiedSignedIn() && authEmailLower() == 'vinyalonso3@gmail.com';
+      return isEmailVerifiedSignedIn() && authEmailLower() == 'odysseyturpp@gmail.com';
     }
 
     function hasUidIndex() {
@@ -1223,7 +1223,7 @@ service cloud.firestore {
         incoming().id == usuarioId &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time && (
-          (isMasterBootstrap() && incoming().email == 'vinyalonso3@gmail.com' && incoming().perfil == 'PROPRIETARIO_MASTER') ||
+          (isMasterBootstrap() && incoming().email == 'odysseyturpp@gmail.com' && incoming().perfil == 'PROPRIETARIO_MASTER') ||
           (isAdmin() && (incoming().perfil != 'PROPRIETARIO_MASTER' || isMasterOwner()))
         );
 
