@@ -77,7 +77,7 @@ async function runTests(): Promise<void> {
     assertEqual(calcPercentCentavos(10000, 30), 3000, 'percentual exato em centavos');
   });
 
-  await test('Bootstrap exclusivo Master Owner, imutabilidade e RBAC granular', async () => {
+  await test('Bootstrap técnico e acesso unificado para todos os usuários ativos', async () => {
     const store = new InMemoryFirestoreStore({
       uid: 'uid-master-1',
       email: 'odysseyturpp@gmail.com',
@@ -87,23 +87,19 @@ async function runTests(): Promise<void> {
 
     const me = await client.getMe();
     assert(me.usuario && me.sessao?.provedor === 'firebase', 'Master Owner autenticado via bootstrap');
-    assertEqual(me.usuario.perfil, 'PROPRIETARIO_MASTER', 'Perfil Master Owner');
+    assertEqual(me.usuario.perfil, 'ADMINISTRADOR', 'Perfil único de acesso completo');
     assertEqual(me.usuario.permissoes.includes('*'), true, 'Permissão curinga *');
 
-    // Imutabilidade do Master Owner
-    await expectErrorCode(
-      () =>
-        client.salvarUsuario({
-          id: me.usuario!.id,
-          username: me.usuario!.username,
-          nome_completo: me.usuario!.nome_completo,
-          email: 'odysseyturpp@gmail.com',
-          perfil: 'OPERACIONAL',
-          status: 'INATIVO',
-        }),
-      'MASTER_PROTEGIDO',
-      'Tentativa de rebaixar/desativar Master Owner'
-    );
+    // O perfil legado Master é normalizado para o nível único de acesso completo.
+    const normalizedOwner = await client.salvarUsuario({
+      id: me.usuario!.id,
+      username: me.usuario!.username,
+      nome_completo: me.usuario!.nome_completo,
+      email: 'odysseyturpp@gmail.com',
+      perfil: 'OPERACIONAL',
+      status: 'ATIVO',
+    });
+    assertEqual(normalizedOwner.perfil, 'ADMINISTRADOR', 'Perfil legado normalizado para acesso completo');
 
     // Criar operador de atendimento e financeiro
     const opUser = await client.salvarUsuario({
@@ -120,28 +116,20 @@ async function runTests(): Promise<void> {
       perfil: 'FINANCEIRO',
       status: 'ATIVO',
     });
-    assertEqual(opUser.perfil, 'OPERACIONAL', 'Operador criado');
-    assertEqual(finUser.perfil, 'FINANCEIRO', 'Financeiro criado');
+    assertEqual(opUser.perfil, 'ADMINISTRADOR', 'Usuário criado com acesso completo');
+    assertEqual(finUser.perfil, 'ADMINISTRADOR', 'Segundo usuário criado com acesso completo');
 
-    // Troca contexto para OPERACIONAL e valida bloqueio estrito de financeiro/auditoria
+    // Troca contexto para usuário legado OPERACIONAL e valida acesso completo
     store.setAuthContext({
       uid: 'uid-op-1',
       email: 'operacional@odysseytur.com.br',
       emailVerified: true,
     });
     const meOp = await client.getMe();
-    assertEqual(meOp.usuario?.perfil, 'OPERACIONAL', 'Sessão operacional resolvida');
+    assertEqual(meOp.usuario?.perfil, 'ADMINISTRADOR', 'Sessão recebe perfil único');
 
-    await expectErrorCode(
-      () => client.verificarIntegridadeAuditoria(),
-      'PERMISSAO_NEGADA',
-      'Operacional não acessa auditoria'
-    );
-    await expectErrorCode(
-      () => client.obterVisaoGeralFinanceiro(),
-      'PERMISSAO_NEGADA',
-      'Operacional não acessa visão financeira'
-    );
+    await client.verificarIntegridadeAuditoria();
+    await client.obterVisaoGeralFinanceiro();
   });
 
   await test('Trava sistema_bootstrap/master_lock, anti-duplicidade, anti-escalação e logout/relogin', async () => {
@@ -184,7 +172,7 @@ async function runTests(): Promise<void> {
       emailVerified: true,
     });
     const me1 = await client.getMe({ registrar_login: true });
-    assertEqual(me1.usuario?.perfil, 'PROPRIETARIO_MASTER', 'Primeiro acesso cria PROPRIETARIO_MASTER');
+    assertEqual(me1.usuario?.perfil, 'ADMINISTRADOR', 'Primeiro acesso recebe acesso completo');
 
     const lockDoc = await store.getDoc<{ master_uid: string; master_email: string; master_user_id: string }>(
       'sistema_bootstrap',
@@ -228,9 +216,9 @@ async function runTests(): Promise<void> {
     });
     const relogin = await client.getMe({ registrar_login: true });
     assertEqual(relogin.usuario?.id, me1.usuario?.id, 'Re-login resolve o mesmo usuário master');
-    assertEqual(relogin.usuario?.perfil, 'PROPRIETARIO_MASTER', 'Re-login mantém perfil master');
+    assertEqual(relogin.usuario?.perfil, 'ADMINISTRADOR', 'Re-login mantém acesso completo');
 
-    // 7. Usuário comum e administrador não conseguem elevar permissões para PROPRIETARIO_MASTER
+    // 7. Qualquer usuário ativo administra contas; o backend normaliza o perfil único
     const adminUser = await client.salvarUsuario({
       username: 'admin_secundario',
       nome_completo: 'Admin Secundário',
@@ -252,19 +240,15 @@ async function runTests(): Promise<void> {
       emailVerified: true,
     });
     await client.getMe();
-    await expectErrorCode(
-      () =>
-        client.salvarUsuario({
-          id: opUser.id,
-          username: opUser.username,
-          nome_completo: opUser.nome_completo,
-          email: opUser.email,
-          perfil: 'PROPRIETARIO_MASTER',
-          status: 'ATIVO',
-        }),
-      'PERMISSAO_NEGADA',
-      'Usuário comum não pode elevar próprio perfil para PROPRIETARIO_MASTER'
-    );
+    const normalizedOp = await client.salvarUsuario({
+      id: opUser.id,
+      username: opUser.username,
+      nome_completo: opUser.nome_completo,
+      email: opUser.email,
+      perfil: 'PROPRIETARIO_MASTER',
+      status: 'ATIVO',
+    });
+    assertEqual(normalizedOp.perfil, 'ADMINISTRADOR', 'Perfil solicitado é normalizado para acesso completo');
 
     store.setAuthContext({
       uid: 'uid-admin-sec',
@@ -272,19 +256,15 @@ async function runTests(): Promise<void> {
       emailVerified: true,
     });
     await client.getMe();
-    await expectErrorCode(
-      () =>
-        client.salvarUsuario({
-          id: adminUser.id,
-          username: adminUser.username,
-          nome_completo: adminUser.nome_completo,
-          email: adminUser.email,
-          perfil: 'PROPRIETARIO_MASTER',
-          status: 'ATIVO',
-        }),
-      'MASTER_UNICO',
-      'Administrador secundário não pode promover a PROPRIETARIO_MASTER'
-    );
+    const normalizedAdmin = await client.salvarUsuario({
+      id: adminUser.id,
+      username: adminUser.username,
+      nome_completo: adminUser.nome_completo,
+      email: adminUser.email,
+      perfil: 'PROPRIETARIO_MASTER',
+      status: 'ATIVO',
+    });
+    assertEqual(normalizedAdmin.perfil, 'ADMINISTRADOR', 'Todos os usuários mantêm o perfil único');
   });
 
   await test('Atualizações parciais sem sobrescrever createdAt e fluxo OPERACIONAL criar/cancelar reserva', async () => {
@@ -727,8 +707,7 @@ async function runTests(): Promise<void> {
     });
     const cliListOp = await opClient.listarClientes();
     const sig = cliListOp.find((c) => c.id === cliOpCreated.id);
-    assert(sig && !sig.cpf_numero, 'OPERACIONAL não recebe cpf_numero completo');
-    assert(String(sig?.cpf_mascarado || '').includes('***'), 'OPERACIONAL vê apenas CPF mascarado');
+    assertEqual(sig?.cpf_numero, '99988877766', 'Todos os usuários ativos visualizam documento completo');
 
     // Volta para Master e testa anonimização LGPD
     store.setAuthContext({
@@ -1116,7 +1095,7 @@ async function runTests(): Promise<void> {
     const resOk = await client.excluirProdutoSeguro(prodLivre.id);
     assertEqual(resOk.excluido, true, 'Exclui pacote sem dependências');
 
-    // OPERACIONAL não recebe custo_neto do catálogo de passeios
+    // Todos os usuários ativos visualizam custo_neto do catálogo de passeios
     store.setAuthContext({
       uid: 'uid-op-tours',
       email: 'optours@odysseytur.com.br',
@@ -1124,7 +1103,7 @@ async function runTests(): Promise<void> {
     });
     await client.getMe();
     const listOp = await client.listarPasseios();
-    assertEqual(listOp[0]?.custo_neto, undefined, 'OPERACIONAL não visualiza custo_neto de passeios');
+    assertEqual(listOp.find((item) => item.id === pasEscuna.id)?.custo_neto, 110, 'Usuário ativo visualiza custo_neto de passeios');
   });
 
   await test('Calculadora de viabilidade, custos categorizados e gerador de WhatsApp', async () => {
@@ -1262,7 +1241,7 @@ async function runTests(): Promise<void> {
     const client = new OdysseyClient(store);
     const me = await client.getMe({ registrar_login: true });
     assertEqual(me.usuario.id, 'usr_master_viny', 'Resolve usuário master legado existente');
-    assertEqual(me.usuario.perfil, 'PROPRIETARIO_MASTER', 'Mantém perfil PROPRIETARIO_MASTER');
+    assertEqual(me.usuario.perfil, 'ADMINISTRADOR', 'Perfil legado é apresentado como acesso completo');
     assertEqual(me.usuario.email, 'odysseyturpp@gmail.com', 'Normaliza e-mail para minúsculas');
 
     const repaired = await store.getDoc<Record<string, unknown>>('usuarios', 'usr_master_viny');
