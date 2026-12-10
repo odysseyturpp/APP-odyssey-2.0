@@ -675,6 +675,7 @@ export async function resolveAuthUsuarioFromStore(
 
   const idx = await store.getDoc<AuthUidIndexDoc>('auth_uid_index', uid);
   let userDoc: UsuarioFirestoreDoc | null = null;
+  let bootstrappedUpdatedInTx = false;
   if (idx?.id_usuario) {
     userDoc = await store.getDoc<UsuarioFirestoreDoc>('usuarios', idx.id_usuario);
   }
