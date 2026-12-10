@@ -82,7 +82,7 @@ export function UsersModule({
   initialError = null,
   embedded = false,
 }: UsersModuleProps) {
-  const isAdmin = Boolean(user && Array.isArray(user.permissoes) && user.permissoes.includes('*'));
+  const isAdmin = Boolean(user);
 
   const [users, setUsers] = useState<UsuarioSistema[]>(initialUsers ?? []);
   const [isLoading, setIsLoading] = useState(
