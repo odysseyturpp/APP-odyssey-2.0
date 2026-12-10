@@ -667,7 +667,7 @@ async function runTests(): Promise<void> {
     assertEqual(painel.despesas_pagas, 120, 'Despesa paga conferida');
     assertEqual(painel.fluxo_caixa_efetivo, 80, 'Fluxo de caixa efetivo = 200 - 120');
 
-    // Mascaramento LGPD para perfil operacional vs completo para Master
+    // Todos os usuários ativos acessam os dados necessários à operação da agência
     const cliMasterView = await client.listarClientes();
     assertEqual(
       cliMasterView.find((c) => c.id === cli1.id)?.cpf_numero,
@@ -977,7 +977,7 @@ async function runTests(): Promise<void> {
     assertEqual(paradas[0].uf, 'RS', 'Normaliza UF maiúscula');
     assertEqual(paradas[1].qtd_noites, 0, 'Impede noites negativas');
 
-    // 3. Fluxo completo de Passeios + RBAC custo_neto + bloqueio REGISTRO_VINCULADO
+    // 3. Fluxo completo de Passeios + acesso unificado + bloqueio REGISTRO_VINCULADO
     const store = new InMemoryFirestoreStore({
       uid: 'uid-master-tours',
       email: 'odysseyturpp@gmail.com',
