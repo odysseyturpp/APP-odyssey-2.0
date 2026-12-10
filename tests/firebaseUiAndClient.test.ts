@@ -68,7 +68,7 @@ function listAllSourceFiles(dir: string): string[] {
 }
 
 async function runTests(): Promise<void> {
-  console.log('=== Suíte de UI, RBAC e Higiene de Código Firebase · Odyssey Tur ===');
+  console.log('=== Suíte de UI, acesso unificado e Higiene de Código Firebase · Odyssey Tur ===');
 
   // 1. LoginView: 100% Firebase Auth + sem editor de URL Apps Script
   const loginHtml = renderToStaticMarkup(
@@ -88,7 +88,7 @@ async function runTests(): Promise<void> {
   );
   assert(loginHtml.includes('Esqueci minha senha'), 'LoginView mantém redefinição de senha');
 
-  // 2. Shell Administrativo: filtro RBAC de menu para PROPRIETARIO_MASTER vs OPERACIONAL
+  // 2. Shell Administrativo: todos os usuários autenticados veem os mesmos módulos
   const masterUser = makeUser('PROPRIETARIO_MASTER', ['*']);
   const opUser = makeUser('OPERACIONAL', [
     'excursoes:ler',
@@ -130,7 +130,7 @@ async function runTests(): Promise<void> {
   assert(opNavHtml.includes('Excursões'), 'Operacional vê Excursões');
   assert(opNavHtml.includes('Financeiro') && opNavHtml.includes('Configurações'), 'Usuário legado OPERACIONAL também vê todos os módulos');
   assert(!opNavHtml.includes('Restrito por RBAC'), 'Acesso unificado não exibe bloqueios RBAC');
-  console.log('  ✓ LoginView e AdministrationShell validam RBAC em SSR');
+  console.log('  ✓ LoginView e AdministrationShell validam acesso unificado em SSR');
 
   // 3. SettingsModule: acesso completo para todos os membros ativos
   const settingsOpHtml = renderToStaticMarkup(
@@ -160,7 +160,7 @@ async function runTests(): Promise<void> {
     'SettingsModule exibe aba Auditoria & Backup'
   );
   assert(!settingsMasterHtml.includes('Google Drive'), 'SettingsModule sem dependência de Google Drive');
-  console.log('  ✓ SettingsModule (Backup JSON + Importador Legado + RBAC) renderiza corretamente');
+  console.log('  ✓ SettingsModule (Backup JSON + Importador Legado) renderiza corretamente');
 
   // 4. Smoke render dos módulos principais
   const smokeViews = [
@@ -220,7 +220,7 @@ async function runTests(): Promise<void> {
   assert(masterNavHtml.includes('Passeios'), 'Shell exibe módulo Passeios na navegação');
   console.log('  ✓ Todos os módulos principais renderizam sem erros');
 
-  // 5. Helpers RBAC, usuários, excursões e diagnóstico Firebase
+  // 5. Helpers de acesso, usuários, excursões e diagnóstico Firebase
   assert(hasPermission(masterUser, 'financeiro:estornar'), 'hasPermission valida *');
   assert(hasPermission(opUser, 'financeiro:ler'), 'Usuário legado OPERACIONAL acessa financeiro');
   assert(hasAnyPermission(opUser, ['financeiro:ler', 'excursoes:ler']), 'hasAnyPermission funciona');
@@ -256,7 +256,7 @@ async function runTests(): Promise<void> {
       buildDiagnosticFromConfigOrError(new Error('Falha rede')).category === 'falha_rede',
     'Diagnóstico Firebase mapeado corretamente'
   );
-  console.log('  ✓ Helpers RBAC, excursões e diagnóstico validados');
+  console.log('  ✓ Acesso unificado, excursões e diagnóstico validados');
 
   // 6. Higiene estrita de código: zero dependências ativas de Apps Script em src/ e tests/
   const srcFiles = listAllSourceFiles(path.resolve(process.cwd(), 'src'));
