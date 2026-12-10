@@ -34,7 +34,7 @@ jobs:
         run: bun install --frozen-lockfile
 
       - name: Instalar ferramentas de teste do Firestore
-        run: npm install --no-save --package-lock=false @firebase/rules-unit-testing firebase-tools
+        run: npm install --no-save --package-lock=false --legacy-peer-deps @firebase/rules-unit-testing firebase-tools
 
       - name: Verificar TypeScript
         run: bun run lint
