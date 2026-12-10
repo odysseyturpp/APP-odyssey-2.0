@@ -1926,11 +1926,17 @@ export function ExcursionDetailWorkspace({
                           <Wallet size={14} className="text-sky-400" />
                           Painel financeiro e ponto de equilíbrio
                         </h3>
-                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs tabular-nums">
+                        <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 text-xs tabular-nums">
                           <div>
                             <span className="text-[11px] text-slate-400 block">Custo fixo previsto</span>
                             <strong className="text-slate-100">
                               {formatCurrencyBrl(detailData.painel_financeiro.custo_fixo_previsto)}
+                            </strong>
+                          </div>
+                          <div>
+                            <span className="text-[11px] text-slate-400 block">Custos realizados consolidados</span>
+                            <strong className="text-sky-300">
+                              {formatCurrencyBrl(detailData.painel_financeiro.custos_realizados)}
                             </strong>
                           </div>
                           <div>
