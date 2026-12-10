@@ -329,7 +329,7 @@ export async function resolveAuthUsuarioFromStore(
     const ts = store.serverTimestampValue();
     userDoc = {
       id: masterId,
-      username: 'vinyalonso3',
+      username: 'odysseyturpp',
       nome_completo: 'Vinicius Alonso (Master)',
       email: MASTER_OWNER_EMAIL,
       firebase_uid: uid,
