@@ -165,13 +165,35 @@ export function ClientsModule({
   const handleSaveClient = async (e: React.FormEvent) => {
     e.preventDefault();
     setClientFormError(null);
-    if (!clientForm.nome_completo.trim() || !clientForm.telefone_whatsapp.trim()) {
-      setClientFormError('Nome completo e WhatsApp são obrigatórios.');
+    const nomeCompleto = clientForm.nome_completo.trim();
+    const whatsapp = clientForm.telefone_whatsapp.trim();
+    const email = String(clientForm.email || '').trim().toLowerCase();
+
+    const camposObrigatoriosAusentes = [
+      !nomeCompleto ? 'Nome completo' : '',
+      !whatsapp ? 'WhatsApp' : '',
+    ].filter(Boolean);
+
+    if (camposObrigatoriosAusentes.length > 0) {
+      setClientFormError(
+        `Preencha os campos obrigatórios: ${camposObrigatoriosAusentes.join(' e ')}.`
+      );
       return;
     }
+
+    if (email && !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email)) {
+      setClientFormError('Informe um e-mail válido ou deixe o campo em branco.');
+      return;
+    }
+
     setSavingClient(true);
     try {
-      await odysseyClient.salvarCliente(clientForm);
+      await odysseyClient.salvarCliente({
+        ...clientForm,
+        nome_completo: nomeCompleto,
+        telefone_whatsapp: whatsapp,
+        email,
+      });
       setClientModalOpen(false);
       setFeedback(clientForm.id ? 'Pessoa atualizada no cadastro central.' : 'Pessoa cadastrada na base central.');
       await loadData();
@@ -520,9 +542,13 @@ export function ClientsModule({
           <DialogDescription>
             Registro único reutilizável como contratante, passageiro, lead CRM e comprador.
           </DialogDescription>
-          <form onSubmit={(e) => void handleSaveClient(e)} className="space-y-3">
+          <form noValidate onSubmit={(e) => void handleSaveClient(e)} className="space-y-3">
             {clientFormError && (
-              <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">
+              <div
+                role="alert"
+                aria-live="polite"
+                className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-200"
+              >
                 {clientFormError}
               </div>
             )}
@@ -530,7 +556,8 @@ export function ClientsModule({
               <label className="space-y-1 text-xs text-slate-300 sm:col-span-2">
                 <span>Nome completo *</span>
                 <input
-                  required
+                  aria-required="true"
+                  aria-invalid={Boolean(clientFormError && !clientForm.nome_completo.trim())}
                   className="w-full rounded-lg border border-white/10 bg-slate-900 px-3 py-2 text-xs text-slate-100"
                   value={clientForm.nome_completo}
                   onChange={(e) => setClientForm({ ...clientForm, nome_completo: e.target.value })}
@@ -539,7 +566,8 @@ export function ClientsModule({
               <label className="space-y-1 text-xs text-slate-300">
                 <span>WhatsApp *</span>
                 <input
-                  required
+                  aria-required="true"
+                  aria-invalid={Boolean(clientFormError && !clientForm.telefone_whatsapp.trim())}
                   className="w-full rounded-lg border border-white/10 bg-slate-900 px-3 py-2 text-xs text-slate-100"
                   value={clientForm.telefone_whatsapp}
                   onChange={(e) => setClientForm({ ...clientForm, telefone_whatsapp: e.target.value })}
