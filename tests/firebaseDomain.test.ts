@@ -660,11 +660,40 @@ async function runTests(): Promise<void> {
       forma_pagamento: 'PIX',
     });
 
+    const custoPlanejado = await client.salvarCustoExcursao({
+      id_excursao: exc1Id,
+      categoria: 'TRANSPORTE',
+      grupo_categoria: 'TRANSPORTE',
+      descricao: 'Fretamento planejado',
+      tipo_custo: 'FIXO',
+      valor_unitario_previsto: 500,
+      valor_realizado: 450,
+    });
+    await client.salvarCustoExcursao({
+      id_excursao: exc1Id,
+      categoria: 'EQUIPE',
+      grupo_categoria: 'MOTORISTA_EQUIPE',
+      descricao: 'Alimentação da equipe',
+      tipo_custo: 'FIXO',
+      valor_unitario_previsto: 200,
+      valor_realizado: 180,
+    });
+    await client.salvarDespesa({
+      id_excursao: exc1Id,
+      id_custo_planejado: String((custoPlanejado.custo as { id: string }).id),
+      categoria: 'TRANSPORTE',
+      descricao: 'Valor final do fretamento',
+      valor_obrigacao: 470,
+    });
+
     const painel = await client.painelFinanceiroExcursao(exc1Id);
     assertEqual(painel.receita_bruta_paga_clientes, 250, 'Receita bruta paga conferida');
     assertEqual(painel.total_estornado, 50, 'Estorno conferido');
     assertEqual(painel.receita_liquida_estornos, 200, 'Receita líquida de estornos conferida');
     assertEqual(painel.despesas_pagas, 120, 'Despesa paga conferida');
+    assertEqual(painel.despesas_incorridas, 590, 'Despesas registradas incluem itens vinculados e avulsos');
+    assertEqual(painel.custos_realizados, 770, 'Custo realizado soma despesas e custos sem despesa vinculada, sem duplicar vínculo');
+    assertEqual(painel.custo_final_projetado, 770, 'Custo final projetado considera o realizado consolidado');
     assertEqual(painel.fluxo_caixa_efetivo, 80, 'Fluxo de caixa efetivo = 200 - 120');
 
     // Todos os usuários ativos acessam os dados necessários à operação da agência
