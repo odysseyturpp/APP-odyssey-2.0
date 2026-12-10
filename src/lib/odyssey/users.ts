@@ -8,12 +8,12 @@ import type {
 export type GranularPermission = Exclude<PermissaoSistema, '*'>;
 
 export const PERFIL_LABELS: Record<PerfilUsuario, string> = {
-  PROPRIETARIO_MASTER: 'Proprietário Master',
-  ADMINISTRADOR: 'Administrador',
-  SOCIO: 'Sócio',
-  FINANCEIRO: 'Financeiro',
-  OPERACIONAL: 'Operacional',
-  CONSULTA: 'Consulta',
+  PROPRIETARIO_MASTER: 'Acesso completo',
+  ADMINISTRADOR: 'Acesso completo',
+  SOCIO: 'Acesso completo',
+  FINANCEIRO: 'Acesso completo',
+  OPERACIONAL: 'Acesso completo',
+  CONSULTA: 'Acesso completo',
 };
 
 export function formatPerfil(_perfil?: PerfilUsuario | string | null): string {
@@ -21,18 +21,12 @@ export function formatPerfil(_perfil?: PerfilUsuario | string | null): string {
 }
 
 export const PERFIL_DESCRIPTIONS: Record<PerfilUsuario, string> = {
-  PROPRIETARIO_MASTER:
-    'Autoridade máxima da agência. Perfil único, criado apenas na configuração inicial.',
-  ADMINISTRADOR:
-    'Acesso irrestrito ao sistema, usuários, configurações, backups e LGPD.',
-  SOCIO:
-    'Gestão completa de excursões, reservas, financeiro, auditoria e simulações.',
-  FINANCEIRO:
-    'Controle financeiro, pagamentos, estornos, despesas e consulta de reservas.',
-  OPERACIONAL:
-    'Operação de excursões, reservas, passageiros, check-in e cadastros.',
-  CONSULTA:
-    'Visualização somente leitura de excursões, reservas, clientes e cadastros.',
+  PROPRIETARIO_MASTER: 'Acesso completo a todos os módulos da Odyssey Tur.',
+  ADMINISTRADOR: 'Acesso completo a todos os módulos da Odyssey Tur.',
+  SOCIO: 'Acesso completo a todos os módulos da Odyssey Tur.',
+  FINANCEIRO: 'Acesso completo a todos os módulos da Odyssey Tur.',
+  OPERACIONAL: 'Acesso completo a todos os módulos da Odyssey Tur.',
+  CONSULTA: 'Acesso completo a todos os módulos da Odyssey Tur.',
 };
 
 export const PERMISSOES_POR_PERFIL: Record<
