@@ -915,6 +915,7 @@ export interface PainelFinanceiroExcursaoResponse {
   orcamento_atualizado_ocupacao: number;
   orcamento_nao_incorrido: number;
   despesas_incorridas: number;
+  custos_realizados: number;
   despesas_pagas: number;
   despesas_pendentes: number;
   custo_final_projetado: number;
