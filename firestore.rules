@@ -1394,7 +1394,7 @@ service cloud.firestore {
           ])
         );
 
-      allow delete: if false;
+      allow delete: if isActiveMember();
     }
 
     match /clientes_sensivel/{clienteId} {
@@ -1439,7 +1439,7 @@ service cloud.firestore {
           ])
         );
 
-      allow delete: if false;
+      allow delete: if isActiveMember();
     }
 
     match /passageiros_sensivel/{passageiroId} {
@@ -1512,7 +1512,7 @@ service cloud.firestore {
           ])
         );
 
-      allow delete: if false;
+      allow delete: if isActiveMember();
     }
 
     match /fornecedores_sensivel/{fornecedorId} {
@@ -1549,7 +1549,7 @@ service cloud.firestore {
             'contato_comercial', 'observacoes', 'status', 'updatedAt'
           ])
         );
-      allow delete: if false;
+      allow delete: if isActiveMember();
     }
 
     match /veiculos/{veiculoId} {
@@ -1576,7 +1576,7 @@ service cloud.firestore {
             'observacoes', 'status', 'updatedAt'
           ])
         );
-      allow delete: if false;
+      allow delete: if isActiveMember();
     }
 
     match /pontos_embarque/{pontoId} {
@@ -1600,7 +1600,7 @@ service cloud.firestore {
             'link_mapa', 'status', 'updatedAt'
           ])
         );
-      allow delete: if false;
+      allow delete: if isActiveMember();
     }
 
     // =========================================================================
@@ -1643,7 +1643,7 @@ service cloud.firestore {
           ]))
         );
 
-      allow delete: if false;
+      allow delete: if isActiveMember();
     }
 
     match /assentos/{assentoId} {
@@ -1724,7 +1724,7 @@ service cloud.firestore {
           ]))
         );
 
-      allow delete: if false;
+      allow delete: if isActiveMember();
     }
 
     match /reserva_passageiros/{itemId} {
@@ -1835,7 +1835,7 @@ service cloud.firestore {
         isValidCategoriaFinanceira(incoming()) &&
         incoming().id == categoriaId &&
         incoming().updatedAt == request.time;
-      allow delete: if false;
+      allow delete: if isActiveMember();
     }
 
     match /pagamentos/{pagamentoId} {
@@ -1865,7 +1865,7 @@ service cloud.firestore {
           ])
         );
 
-      allow delete: if false;
+      allow delete: if isActiveMember();
     }
 
     match /parcelas/{parcelaId} {
@@ -1900,7 +1900,7 @@ service cloud.firestore {
         incoming().updatedAt == request.time &&
         existsAfter(/databases/$(database)/documents/pagamentos/$(incoming().id_pagamento)) &&
         existsAfter(/databases/$(database)/documents/parcelas/$(incoming().id_parcela));
-      allow delete: if false;
+      allow delete: if isActiveMember();
     }
 
     match /estornos_pagamentos/{estornoId} {
@@ -1942,7 +1942,7 @@ service cloud.firestore {
           ])
         );
 
-      allow delete: if false;
+      allow delete: if isActiveMember();
     }
 
     match /pagamentos_despesas/{pagamentoId} {
@@ -1992,7 +1992,7 @@ service cloud.firestore {
           isAdmin() ||
           incoming().diff(existing()).affectedKeys().hasOnly(['valor_centavos', 'valor_recebido_centavos', 'status', 'descricao', 'updatedAt'])
         );
-      allow delete: if false;
+      allow delete: if isActiveMember();
     }
 
     match /fluxo_caixa/{movimentoId} {
@@ -2036,7 +2036,7 @@ service cloud.firestore {
           ])
         );
 
-      allow delete: if false;
+      allow delete: if isActiveMember();
     }
 
     match /simulacoes_ocupacao/{simulacaoId} {
@@ -2128,7 +2128,7 @@ service cloud.firestore {
             'prioridade', 'proximo_followup_em', 'motivo_perda', 'observacoes', 'updatedAt'
           ])
         );
-      allow delete: if false;
+      allow delete: if isActiveMember();
     }
 
     match /crm_interacoes/{interacaoId} {
@@ -2194,7 +2194,7 @@ service cloud.firestore {
           ])
         );
 
-      allow delete: if false;
+      allow delete: if isActiveMember();
     }
 
     match /cotacao_opcoes/{opcaoId} {
@@ -2239,7 +2239,7 @@ service cloud.firestore {
           ]))
         );
 
-      allow delete: if false;
+      allow delete: if isActiveMember();
     }
 
     match /venda_passageiros/{itemId} {
@@ -2265,7 +2265,7 @@ service cloud.firestore {
         isValidConfiguracao(incoming()) &&
         incoming().id == configId &&
         incoming().updatedAt == request.time;
-      allow delete: if false;
+      allow delete: if isActiveMember();
     }
 
     match /auditoria/{auditId} {
