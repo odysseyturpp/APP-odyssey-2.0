@@ -1251,7 +1251,7 @@ service cloud.firestore {
 
     match /auth_uid_index/{uid} {
       allow get: if isValidId(uid) && isEmailVerifiedSignedIn() && (uid == request.auth.uid || isAdmin());
-      allow list: if isAdmin() && resource.data.uid is string;
+      allow list: if isAdmin();
 
       allow create: if isValidId(uid) &&
         isEmailVerifiedSignedIn() &&
@@ -1275,7 +1275,7 @@ service cloud.firestore {
 
     match /perfis/{perfilId} {
       allow get: if isValidId(perfilId) && isActiveMember();
-      allow list: if isActiveMember() && resource.data.id is string;
+      allow list: if isActiveMember();
       allow create, update: if isValidId(perfilId) &&
         (isAdmin() || isMasterBootstrap()) &&
         isValidPerfil(incoming()) &&
@@ -1286,7 +1286,7 @@ service cloud.firestore {
 
     match /permissoes/{permissaoId} {
       allow get: if isValidId(permissaoId) && isActiveMember();
-      allow list: if isActiveMember() && resource.data.id is string;
+      allow list: if isActiveMember();
       allow create, update: if isValidId(permissaoId) &&
         (isAdmin() || isMasterBootstrap()) &&
         isValidPermissao(incoming()) &&
@@ -1300,7 +1300,7 @@ service cloud.firestore {
     // =========================================================================
     match /clientes/{clienteId} {
       allow get: if isValidId(clienteId) && isActiveMember();
-      allow list: if isActiveMember() && resource.data.id is string;
+      allow list: if isActiveMember();
 
       allow create: if isValidId(clienteId) &&
         canWriteOperations() &&
@@ -1331,7 +1331,7 @@ service cloud.firestore {
 
     match /clientes_sensivel/{clienteId} {
       allow get: if isValidId(clienteId) && canReadFullDocs();
-      allow list: if canReadFullDocs() && resource.data.id is string;
+      allow list: if canReadFullDocs();
       allow create, update: if isValidId(clienteId) &&
         canWriteOperations() &&
         isValidClienteSensivel(incoming()) &&
@@ -1344,7 +1344,7 @@ service cloud.firestore {
 
     match /passageiros/{passageiroId} {
       allow get: if isValidId(passageiroId) && isActiveMember();
-      allow list: if isActiveMember() && resource.data.id is string;
+      allow list: if isActiveMember();
 
       allow create: if isValidId(passageiroId) &&
         canWriteOperations() &&
@@ -1376,7 +1376,7 @@ service cloud.firestore {
 
     match /passageiros_sensivel/{passageiroId} {
       allow get: if isValidId(passageiroId) && (canReadFullDocs() || canReadSensitiveNotes());
-      allow list: if (canReadFullDocs() || canReadSensitiveNotes()) && resource.data.id is string;
+      allow list: if (canReadFullDocs() || canReadSensitiveNotes());
       allow create, update: if isValidId(passageiroId) &&
         canWriteOperations() &&
         isValidPassageiroSensivel(incoming()) &&
@@ -1389,7 +1389,7 @@ service cloud.firestore {
 
     match /dependentes/{dependenteId} {
       allow get: if isValidId(dependenteId) && isActiveMember();
-      allow list: if isActiveMember() && resource.data.id is string;
+      allow list: if isActiveMember();
 
       allow create: if isValidId(dependenteId) &&
         canWriteOperations() &&
@@ -1421,7 +1421,7 @@ service cloud.firestore {
     // =========================================================================
     match /fornecedores/{fornecedorId} {
       allow get: if isValidId(fornecedorId) && isActiveMember();
-      allow list: if isActiveMember() && resource.data.id is string;
+      allow list: if isActiveMember();
 
       allow create: if isValidId(fornecedorId) &&
         canWriteOperations() &&
@@ -1449,7 +1449,7 @@ service cloud.firestore {
 
     match /fornecedores_sensivel/{fornecedorId} {
       allow get: if isValidId(fornecedorId) && (canReadFullDocs() || canReadFinance());
-      allow list: if (canReadFullDocs() || canReadFinance()) && resource.data.id is string;
+      allow list: if (canReadFullDocs() || canReadFinance());
       allow create, update: if isValidId(fornecedorId) &&
         (canWriteOperations() || canWriteFinance()) &&
         isValidFornecedorSensivel(incoming()) &&
@@ -1462,7 +1462,7 @@ service cloud.firestore {
 
     match /operadoras/{operadoraId} {
       allow get: if isValidId(operadoraId) && isActiveMember();
-      allow list: if isActiveMember() && resource.data.id is string;
+      allow list: if isActiveMember();
       allow create: if isValidId(operadoraId) &&
         canWriteOperations() &&
         isValidOperadora(incoming()) &&
@@ -1486,7 +1486,7 @@ service cloud.firestore {
 
     match /veiculos/{veiculoId} {
       allow get: if isValidId(veiculoId) && isActiveMember();
-      allow list: if isActiveMember() && resource.data.id is string;
+      allow list: if isActiveMember();
       allow create: if isValidId(veiculoId) &&
         canWriteOperations() &&
         isValidVeiculo(incoming()) &&
@@ -1513,7 +1513,7 @@ service cloud.firestore {
 
     match /pontos_embarque/{pontoId} {
       allow get: if isValidId(pontoId) && isActiveMember();
-      allow list: if isActiveMember() && resource.data.id is string;
+      allow list: if isActiveMember();
       allow create: if isValidId(pontoId) &&
         canWriteOperations() &&
         isValidPontoEmbarque(incoming()) &&
@@ -1540,7 +1540,7 @@ service cloud.firestore {
     // =========================================================================
     match /excursoes/{excursaoId} {
       allow get: if isValidId(excursaoId) && isActiveMember();
-      allow list: if isActiveMember() && resource.data.id is string;
+      allow list: if isActiveMember();
 
       allow create: if isValidId(excursaoId) &&
         canWriteOperations() &&
@@ -1579,7 +1579,7 @@ service cloud.firestore {
 
     match /assentos/{assentoId} {
       allow get: if isValidId(assentoId) && isActiveMember();
-      allow list: if isActiveMember() && resource.data.id_excursao is string;
+      allow list: if isActiveMember();
 
       allow create: if isValidId(assentoId) &&
         canWriteOperations() &&
@@ -1614,7 +1614,7 @@ service cloud.firestore {
 
     match /reservas/{reservaId} {
       allow get: if isValidId(reservaId) && isActiveMember();
-      allow list: if isActiveMember() && resource.data.id is string;
+      allow list: if isActiveMember();
 
       allow create: if isValidId(reservaId) &&
         canWriteOperations() &&
@@ -1652,7 +1652,7 @@ service cloud.firestore {
 
     match /reserva_passageiros/{itemId} {
       allow get: if isValidId(itemId) && isActiveMember();
-      allow list: if isActiveMember() && resource.data.id_excursao is string;
+      allow list: if isActiveMember();
 
       allow create: if isValidId(itemId) &&
         canWriteOperations() &&
@@ -1681,7 +1681,7 @@ service cloud.firestore {
 
     match /participantes/{participanteId} {
       allow get: if isValidId(participanteId) && isActiveMember();
-      allow list: if isActiveMember() && resource.data.id_excursao is string;
+      allow list: if isActiveMember();
       allow create, update: if isValidId(participanteId) &&
         canWriteOperations() &&
         isValidParticipante(incoming()) &&
@@ -1692,7 +1692,7 @@ service cloud.firestore {
 
     match /lista_espera/{itemId} {
       allow get: if isValidId(itemId) && isActiveMember();
-      allow list: if isActiveMember() && resource.data.id_excursao is string;
+      allow list: if isActiveMember();
       allow create: if isValidId(itemId) &&
         canWriteOperations() &&
         isValidListaEspera(incoming()) &&
@@ -1716,7 +1716,7 @@ service cloud.firestore {
 
     match /excursao_roteiro/{itemId} {
       allow get: if isValidId(itemId) && isActiveMember();
-      allow list: if isActiveMember() && resource.data.id_excursao is string;
+      allow list: if isActiveMember();
       allow create, update: if isValidId(itemId) &&
         canWriteOperations() &&
         isValidExcursaoRoteiro(incoming()) &&
@@ -1727,7 +1727,7 @@ service cloud.firestore {
 
     match /excursao_servicos/{itemId} {
       allow get: if isValidId(itemId) && isActiveMember();
-      allow list: if isActiveMember() && resource.data.id_excursao is string;
+      allow list: if isActiveMember();
       allow create, update: if isValidId(itemId) &&
         canWriteOperations() &&
         isValidExcursaoServico(incoming()) &&
@@ -1738,7 +1738,7 @@ service cloud.firestore {
 
     match /embarques/{itemId} {
       allow get: if isValidId(itemId) && isActiveMember();
-      allow list: if isActiveMember() && resource.data.id_excursao is string;
+      allow list: if isActiveMember();
       allow create, update: if isValidId(itemId) &&
         canWriteOperations() &&
         isValidEmbarqueExcursao(incoming()) &&
@@ -1752,7 +1752,7 @@ service cloud.firestore {
     // =========================================================================
     match /categorias_financeiras/{categoriaId} {
       allow get: if isValidId(categoriaId) && isActiveMember();
-      allow list: if isActiveMember() && resource.data.id is string;
+      allow list: if isActiveMember();
       allow create, update: if isValidId(categoriaId) &&
         (canWriteFinance() || isMasterBootstrap()) &&
         isValidCategoriaFinanceira(incoming()) &&
@@ -1763,7 +1763,7 @@ service cloud.firestore {
 
     match /pagamentos/{pagamentoId} {
       allow get: if isValidId(pagamentoId) && canReadFinance();
-      allow list: if canReadFinance() && resource.data.id is string;
+      allow list: if canReadFinance();
 
       allow create: if isValidId(pagamentoId) &&
         canWriteFinance() &&
@@ -1793,7 +1793,7 @@ service cloud.firestore {
 
     match /parcelas/{parcelaId} {
       allow get: if isValidId(parcelaId) && canReadFinance();
-      allow list: if canReadFinance() && resource.data.id is string;
+      allow list: if canReadFinance();
       allow create, update: if isValidId(parcelaId) &&
         canWriteFinance() &&
         isValidParcela(incoming()) &&
@@ -1804,7 +1804,7 @@ service cloud.firestore {
 
     match /alocacoes_pagamento/{alocacaoId} {
       allow get: if isValidId(alocacaoId) && canReadFinance();
-      allow list: if canReadFinance() && resource.data.id is string;
+      allow list: if canReadFinance();
       allow create, update: if isValidId(alocacaoId) &&
         canWriteFinance() &&
         isValidAlocacaoPagamento(incoming()) &&
@@ -1817,7 +1817,7 @@ service cloud.firestore {
 
     match /estornos_pagamentos/{estornoId} {
       allow get: if isValidId(estornoId) && canReadFinance();
-      allow list: if canReadFinance() && resource.data.id is string;
+      allow list: if canReadFinance();
       allow create: if isValidId(estornoId) &&
         canWriteFinance() &&
         isValidEstornoPagamento(incoming()) &&
@@ -1829,7 +1829,7 @@ service cloud.firestore {
 
     match /despesas/{despesaId} {
       allow get: if isValidId(despesaId) && canReadFinance();
-      allow list: if canReadFinance() && resource.data.id is string;
+      allow list: if canReadFinance();
 
       allow create: if isValidId(despesaId) &&
         canWriteFinance() &&
@@ -1859,7 +1859,7 @@ service cloud.firestore {
 
     match /pagamentos_despesas/{pagamentoId} {
       allow get: if isValidId(pagamentoId) && canReadFinance();
-      allow list: if canReadFinance() && resource.data.id is string;
+      allow list: if canReadFinance();
       allow create: if isValidId(pagamentoId) &&
         canWriteFinance() &&
         isValidPagamentoDespesa(incoming()) &&
@@ -1871,7 +1871,7 @@ service cloud.firestore {
 
     match /custos/{custoId} {
       allow get: if isValidId(custoId) && canReadFinance();
-      allow list: if canReadFinance() && resource.data.id_excursao is string;
+      allow list: if canReadFinance();
       allow create, update: if isValidId(custoId) &&
         canWriteFinance() &&
         isValidCustoExcursao(incoming()) &&
@@ -1882,7 +1882,7 @@ service cloud.firestore {
 
     match /receitas/{receitaId} {
       allow get: if isValidId(receitaId) && canReadFinance();
-      allow list: if canReadFinance() && resource.data.id is string;
+      allow list: if canReadFinance();
       allow create: if isValidId(receitaId) &&
         canWriteFinance() &&
         isValidReceita(incoming()) &&
@@ -1903,7 +1903,7 @@ service cloud.firestore {
 
     match /fluxo_caixa/{movimentoId} {
       allow get: if isValidId(movimentoId) && canReadFinance();
-      allow list: if canReadFinance() && resource.data.id is string;
+      allow list: if canReadFinance();
       allow create: if isValidId(movimentoId) &&
         canWriteFinance() &&
         isValidFluxoCaixa(incoming()) &&
@@ -1919,7 +1919,7 @@ service cloud.firestore {
 
     match /lancamentos_financeiros/{lancamentoId} {
       allow get: if isValidId(lancamentoId) && canReadFinance();
-      allow list: if canReadFinance() && resource.data.id is string;
+      allow list: if canReadFinance();
 
       allow create: if isValidId(lancamentoId) &&
         canWriteFinance() &&
@@ -1947,7 +1947,7 @@ service cloud.firestore {
 
     match /simulacoes_ocupacao/{simulacaoId} {
       allow get: if isValidId(simulacaoId) && canReadFinance();
-      allow list: if canReadFinance() && resource.data.id_excursao is string;
+      allow list: if canReadFinance();
       allow create: if isValidId(simulacaoId) &&
         canWriteFinance() &&
         isValidSimulacaoOcupacao(incoming()) &&
@@ -1962,7 +1962,7 @@ service cloud.firestore {
     // =========================================================================
     match /produtos/{produtoId} {
       allow get: if isValidId(produtoId) && isActiveMember();
-      allow list: if isActiveMember() && resource.data.id is string;
+      allow list: if isActiveMember();
       allow create: if isValidId(produtoId) &&
         canWriteSales() &&
         isValidProduto(incoming()) &&
@@ -1989,7 +1989,7 @@ service cloud.firestore {
 
     match /pacotes/{pacoteId} {
       allow get: if isValidId(pacoteId) && isActiveMember();
-      allow list: if isActiveMember() && resource.data.id_produto is string;
+      allow list: if isActiveMember();
       allow create, update: if isValidId(pacoteId) &&
         canWriteSales() &&
         isValidPacote(incoming()) &&
@@ -2001,7 +2001,7 @@ service cloud.firestore {
 
     match /servicos/{servicoId} {
       allow get: if isValidId(servicoId) && isActiveMember();
-      allow list: if isActiveMember() && resource.data.id is string;
+      allow list: if isActiveMember();
       allow create, update: if isValidId(servicoId) &&
         canWriteSales() &&
         isValidServicoCatalogo(incoming()) &&
@@ -2012,7 +2012,7 @@ service cloud.firestore {
 
     match /crm_leads/{leadId} {
       allow get: if isValidId(leadId) && isActiveMember();
-      allow list: if isActiveMember() && resource.data.id is string;
+      allow list: if isActiveMember();
       allow create: if isValidId(leadId) &&
         canWriteSales() &&
         isValidCrmLead(incoming()) &&
@@ -2039,7 +2039,7 @@ service cloud.firestore {
 
     match /crm_interacoes/{interacaoId} {
       allow get: if isValidId(interacaoId) && isActiveMember();
-      allow list: if isActiveMember() && resource.data.id_lead is string;
+      allow list: if isActiveMember();
       allow create: if isValidId(interacaoId) &&
         canWriteSales() &&
         isValidCrmInteracao(incoming()) &&
@@ -2051,7 +2051,7 @@ service cloud.firestore {
 
     match /crm_tarefas/{tarefaId} {
       allow get: if isValidId(tarefaId) && isActiveMember();
-      allow list: if isActiveMember() && resource.data.id is string;
+      allow list: if isActiveMember();
       allow create: if isValidId(tarefaId) &&
         canWriteSales() &&
         isValidCrmTarefa(incoming()) &&
@@ -2074,7 +2074,7 @@ service cloud.firestore {
 
     match /cotacoes/{cotacaoId} {
       allow get: if isValidId(cotacaoId) && isActiveMember();
-      allow list: if isActiveMember() && resource.data.id is string;
+      allow list: if isActiveMember();
 
       allow create: if isValidId(cotacaoId) &&
         canWriteSales() &&
@@ -2105,7 +2105,7 @@ service cloud.firestore {
 
     match /cotacao_opcoes/{opcaoId} {
       allow get: if isValidId(opcaoId) && isActiveMember();
-      allow list: if isActiveMember() && resource.data.id_cotacao is string;
+      allow list: if isActiveMember();
       allow create, update: if isValidId(opcaoId) &&
         canWriteSales() &&
         isValidCotacaoOpcao(incoming()) &&
@@ -2117,7 +2117,7 @@ service cloud.firestore {
 
     match /vendas/{vendaId} {
       allow get: if isValidId(vendaId) && isActiveMember();
-      allow list: if isActiveMember() && resource.data.id is string;
+      allow list: if isActiveMember();
 
       allow create: if isValidId(vendaId) &&
         canWriteSales() &&
@@ -2150,7 +2150,7 @@ service cloud.firestore {
 
     match /venda_passageiros/{itemId} {
       allow get: if isValidId(itemId) && isActiveMember();
-      allow list: if isActiveMember() && resource.data.id_venda is string;
+      allow list: if isActiveMember();
       allow create, update: if isValidId(itemId) &&
         canWriteSales() &&
         isValidVendaPassageiro(incoming()) &&
@@ -2165,7 +2165,7 @@ service cloud.firestore {
     // =========================================================================
     match /configuracoes/{configId} {
       allow get: if isValidId(configId) && isActiveMember();
-      allow list: if isActiveMember() && resource.data.id is string;
+      allow list: if isActiveMember();
       allow create, update: if isValidId(configId) &&
         (isAdmin() || isMasterBootstrap()) &&
         isValidConfiguracao(incoming()) &&
@@ -2176,7 +2176,7 @@ service cloud.firestore {
 
     match /auditoria/{auditId} {
       allow get: if isValidId(auditId) && canReadAudit();
-      allow list: if canReadAudit() && resource.data.id is string;
+      allow list: if canReadAudit();
       allow create: if isValidId(auditId) &&
         isActiveMember() &&
         isValidAuditoria(incoming()) &&
@@ -2187,7 +2187,7 @@ service cloud.firestore {
 
     match /notificacoes/{notificacaoId} {
       allow get: if isValidId(notificacaoId) && isActiveMember();
-      allow list: if isActiveMember() && resource.data.id is string;
+      allow list: if isActiveMember();
       allow create: if isValidId(notificacaoId) &&
         isActiveMember() &&
         isValidNotificacao(incoming()) &&
@@ -2208,7 +2208,7 @@ service cloud.firestore {
 
     match /_meta_contadores/{contadorId} {
       allow get: if isValidId(contadorId) && isActiveMember();
-      allow list: if isAdmin() && resource.data.id is string;
+      allow list: if isAdmin();
       allow create, update: if isValidId(contadorId) &&
         isActiveMember() &&
         isValidMetaContador(incoming()) &&
