@@ -91,16 +91,7 @@ async function runTests(): Promise<void> {
 
   // 2. Shell Administrativo: filtro RBAC de menu para PROPRIETARIO_MASTER vs OPERACIONAL
   const masterUser = makeUser('PROPRIETARIO_MASTER', ['*']);
-  const opUser = makeUser('OPERACIONAL', [
-    'excursoes:ler',
-    'excursoes:escrever',
-    'reservas:ler',
-    'reservas:escrever',
-    'passageiros:ler',
-    'passageiros:escrever',
-    'clientes:ler',
-    'clientes:escrever',
-  ]);
+  const opUser = makeUser('OPERACIONAL', ['*']);
 
   const masterNavHtml = renderToStaticMarkup(
     React.createElement(AdministrationShell, {
@@ -129,10 +120,11 @@ async function runTests(): Promise<void> {
     })
   );
   assert(opNavHtml.includes('Excursões'), 'Operacional vê Excursões');
-  assert(opNavHtml.includes('Restrito por RBAC'), 'Operacional exibe cadeado RBAC em módulos financeiros/admin');
+  assert(opNavHtml.includes('Financeiro') && opNavHtml.includes('Configurações'), 'Usuário legado OPERACIONAL também vê todos os módulos');
+  assert(!opNavHtml.includes('Restrito por RBAC'), 'Acesso unificado não exibe bloqueios RBAC');
   console.log('  ✓ LoginView e AdministrationShell validam RBAC em SSR');
 
-  // 3. SettingsModule: restrito para OPERACIONAL, completo com Importador Legado para Master
+  // 3. SettingsModule: acesso completo para todos os membros ativos
   const settingsOpHtml = renderToStaticMarkup(
     React.createElement(SettingsModule, {
       user: opUser,
@@ -140,8 +132,8 @@ async function runTests(): Promise<void> {
     })
   );
   assert(
-    settingsOpHtml.includes('Acesso restrito a Administradores'),
-    'SettingsModule bloqueia perfil não administrativo'
+    settingsOpHtml.includes('Importar Planilha Legada'),
+    'SettingsModule libera administração para usuário legado OPERACIONAL'
   );
 
   const settingsMasterHtml = renderToStaticMarkup(
@@ -222,23 +214,18 @@ async function runTests(): Promise<void> {
 
   // 5. Helpers RBAC, usuários, excursões e diagnóstico Firebase
   assert(hasPermission(masterUser, 'financeiro:estornar'), 'hasPermission valida *');
-  assert(!hasPermission(opUser, 'financeiro:ler'), 'hasPermission bloqueia financeiro para operacional');
+  assert(hasPermission(opUser, 'financeiro:ler'), 'Usuário legado OPERACIONAL acessa financeiro');
   assert(hasAnyPermission(opUser, ['financeiro:ler', 'excursoes:ler']), 'hasAnyPermission funciona');
-  let blocked = false;
-  try {
-    requirePermission(opUser, 'auditoria:ler');
-  } catch (err) {
-    blocked = err instanceof OdysseyServiceError && err.code === 'PERMISSAO_NEGADA';
-  }
-  assert(blocked, 'requirePermission lança PERMISSAO_NEGADA');
+  requirePermission(opUser, 'auditoria:ler');
+  assert(true, 'Usuário ativo possui acesso à auditoria');
 
   assert(deriveUsernameFromEmail('Viny.Alonso@gmail.com') === 'viny.alonso', 'deriveUsernameFromEmail OK');
   assert(validateAuthorizedEmail('teste@odysseytur.com.br') === null, 'validateAuthorizedEmail aceita e-mail válido');
   assert(validateAuthorizedEmail('invalido') !== null, 'validateAuthorizedEmail rejeita e-mail inválido');
   const opPerms = resolveEffectivePermissions('OPERACIONAL');
-  assert(!opPerms.includes('financeiro:ler'), 'OPERACIONAL sem financeiro:ler');
+  assert(opPerms.includes('*'), 'Todos os perfis recebem permissão curinga');
   const customJson = buildCustomPermissionsJson('OPERACIONAL', ['reservas:ler', 'financeiro:ler']);
-  assert(!customJson.includes('financeiro:ler'), 'buildCustomPermissionsJson sanitiza permissão financeira');
+  assertEqual(customJson, '{}', 'Permissões personalizadas desativadas no perfil único');
 
   const formDef = createDefaultExcursionFormState();
   assert(formDef.modalidade === 'MULTI_DIAS', 'Estado padrão de excursão');
