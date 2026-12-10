@@ -8,7 +8,6 @@ import {
   PERMISSOES_POR_PERFIL,
   deriveUsernameFromEmail,
   isRestrictedFinanceOrAuditPermission,
-  parseCustomPermissions,
   resolveEffectivePermissions,
   validateAuthorizedEmail,
   validateUsernameFormat,
