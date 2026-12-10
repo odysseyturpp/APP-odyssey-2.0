@@ -16,9 +16,8 @@ export const PERFIL_LABELS: Record<PerfilUsuario, string> = {
   CONSULTA: 'Consulta',
 };
 
-export function formatPerfil(perfil?: PerfilUsuario | string | null): string {
-  if (!perfil) return 'Sem perfil';
-  return PERFIL_LABELS[perfil as PerfilUsuario] ?? String(perfil).replace(/_/g, ' ');
+export function formatPerfil(_perfil?: PerfilUsuario | string | null): string {
+  return 'Acesso completo';
 }
 
 export const PERFIL_DESCRIPTIONS: Record<PerfilUsuario, string> = {
@@ -261,58 +260,17 @@ export function isRestrictedFinanceOrAuditPermission(
 }
 
 export function resolveEffectivePermissions(
-  perfil: PerfilUsuario,
-  rawCustomJson?: string
+  _perfil: PerfilUsuario,
+  _rawCustomJson?: string
 ): PermissaoSistema[] {
-  if (perfil === 'ADMINISTRADOR' || perfil === 'PROPRIETARIO_MASTER') {
-    return ['*'];
-  }
-  const base = new Set<PermissaoSistema>(PERMISSOES_POR_PERFIL[perfil] ?? []);
-  const restrictedProfile = perfil === 'OPERACIONAL' || perfil === 'CONSULTA';
-  const custom = parseCustomPermissions(rawCustomJson);
-  for (const p of custom.conceder) {
-    if (restrictedProfile && isRestrictedFinanceOrAuditPermission(p)) {
-      continue;
-    }
-    base.add(p);
-  }
-  for (const p of custom.revogar) {
-    base.delete(p);
-  }
-  return Array.from(base);
+  return ['*'];
 }
 
 export function buildCustomPermissionsJson(
-  perfil: PerfilUsuario,
-  selectedPermissions: ReadonlyArray<GranularPermission>
+  _perfil: PerfilUsuario,
+  _selectedPermissions: ReadonlyArray<GranularPermission>
 ): string {
-  if (perfil === 'ADMINISTRADOR' || perfil === 'PROPRIETARIO_MASTER') {
-    return '{}';
-  }
-  const restrictedProfile = perfil === 'OPERACIONAL' || perfil === 'CONSULTA';
-  const base = new Set<string>(PERMISSOES_POR_PERFIL[perfil] ?? []);
-  const selected = new Set<string>(
-    selectedPermissions.filter(
-      (p) =>
-        ALL_GRANULAR_PERMISSIONS.includes(p) &&
-        !(restrictedProfile && isRestrictedFinanceOrAuditPermission(p))
-    )
-  );
-
-  const conceder = ALL_GRANULAR_PERMISSIONS.filter(
-    (p) =>
-      !base.has(p) &&
-      selected.has(p) &&
-      !(restrictedProfile && isRestrictedFinanceOrAuditPermission(p))
-  );
-  const revogar = ALL_GRANULAR_PERMISSIONS.filter(
-    (p) => base.has(p) && !selected.has(p)
-  );
-
-  if (conceder.length === 0 && revogar.length === 0) {
-    return '{}';
-  }
-  return JSON.stringify({ conceder, revogar });
+  return '{}';
 }
 
 export function validateUsernameFormat(raw: string): string | null {
@@ -362,7 +320,7 @@ export interface UserFormState {
 }
 
 export function createDefaultUserFormState(): UserFormState {
-  const defaultRole: PerfilUsuario = 'OPERACIONAL';
+  const defaultRole: PerfilUsuario = 'ADMINISTRADOR';
   return {
     nome_completo: '',
     username: '',
