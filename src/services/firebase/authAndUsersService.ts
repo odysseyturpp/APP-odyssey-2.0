@@ -687,31 +687,33 @@ export async function resolveAuthUsuarioFromStore(
     userDoc = byEmail[0] ?? null;
   }
 
-  if (userDoc) {
-    if (normalizeEmail(userDoc.email) !== email) {
-      return null;
-    }
-    if (userDoc.perfil === 'PROPRIETARIO_MASTER') {
-      if (email !== MASTER_OWNER_EMAIL) {
-        return null;
-      }
-      const lockDoc = await store.getDoc<MasterBootstrapLockDoc>(
-        'sistema_bootstrap',
-        'master_lock'
+  if (userDoc && normalizeEmail(userDoc.email) !== email) {
+    return null;
+  }
+
+  // O bloqueio protege o UID da conta proprietária por identidade autenticada,
+  // não por perfil de negócio. A conta continua com o mesmo acesso que os demais.
+  if (email === MASTER_OWNER_EMAIL) {
+    const lockDoc = await store.getDoc<MasterBootstrapLockDoc>(
+      'sistema_bootstrap',
+      'master_lock'
+    );
+    if (lockDoc && lockDoc.master_uid !== uid) {
+      throw new OdysseyServiceError(
+        'MASTER_JA_INICIALIZADO',
+        'A conta proprietária já está vinculada a outro UID do Firebase Authentication.'
       );
-      if (lockDoc) {
-        if (lockDoc.master_uid !== uid) {
-          throw new OdysseyServiceError(
-            'MASTER_JA_INICIALIZADO',
-            'O perfil Proprietário Master já foi inicializado por outra conta autenticada.'
-          );
-        }
-      } else if (options?.allowMasterBootstrap) {
-        const res = await bootstrapMasterOwnerTransaction(store, uid, email);
-        userDoc = res.masterDoc;
-      }
     }
-  } else if (options?.allowMasterBootstrap && email === MASTER_OWNER_EMAIL) {
+    if (!lockDoc) {
+      if (!options?.allowMasterBootstrap) return null;
+      const res = await bootstrapMasterOwnerTransaction(store, uid, email);
+      userDoc = res.masterDoc;
+    }
+  } else if (userDoc?.perfil === 'PROPRIETARIO_MASTER') {
+    return null;
+  }
+
+  if (!userDoc && options?.allowMasterBootstrap && email === MASTER_OWNER_EMAIL) {
     const res = await bootstrapMasterOwnerTransaction(store, uid, email);
     userDoc = res.masterDoc;
   }
@@ -777,23 +779,9 @@ export async function getMe(
     userDoc = matches[0] ?? null;
   }
 
-  // Bootstrap atômico do Proprietário Master exclusivamente para odysseyturpp@gmail.com
-  let bootstrappedUpdatedInTx = false;
-  if (
-    email === MASTER_OWNER_EMAIL &&
-    (!userDoc || (userDoc.perfil === 'PROPRIETARIO_MASTER' && (!idx || idx.id_usuario !== userDoc.id)))
-  ) {
-    const res = await bootstrapMasterOwnerTransaction(store, auth.uid, email);
-    userDoc = res.masterDoc;
-    bootstrappedUpdatedInTx = res.updatedInTx;
-    idx = await store.getDoc<AuthUidIndexDoc>('auth_uid_index', auth.uid);
-  } else if (userDoc?.perfil === 'PROPRIETARIO_MASTER') {
-    if (email !== MASTER_OWNER_EMAIL) {
-      throw new OdysseyServiceError(
-        'MASTER_PROTEGIDO',
-        `Apenas a conta oficial ${MASTER_OWNER_EMAIL} pode utilizar o perfil PROPRIETARIO_MASTER.`
-      );
-    }
+  // A conta proprietária mantém um vínculo técnico de UID único,
+  // independente do perfil de acesso unificado usado no portal.
+  if (email === MASTER_OWNER_EMAIL) {
     const lockDoc = await store.getDoc<MasterBootstrapLockDoc>(
       'sistema_bootstrap',
       'master_lock'
@@ -806,9 +794,14 @@ export async function getMe(
     } else if (lockDoc.master_uid !== auth.uid) {
       throw new OdysseyServiceError(
         'MASTER_JA_INICIALIZADO',
-        'O perfil Proprietário Master já foi inicializado por outro UID autenticado.'
+        'A conta proprietária já está vinculada a outro UID do Firebase Authentication.'
       );
     }
+  } else if (userDoc?.perfil === 'PROPRIETARIO_MASTER') {
+    throw new OdysseyServiceError(
+      'MASTER_PROTEGIDO',
+      'O perfil legado de proprietário não pode ser usado por outro endereço de e-mail.'
+    );
   }
 
   if (!userDoc) {
