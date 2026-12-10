@@ -28,14 +28,14 @@ Este guia descreve a configuração inicial do projeto Firebase (`big-mark-2nm8c
    - `localhost` (para testes locais).
 
 ### 2.3. Criar e Verificar o Proprietário Master
-1. Em **Authentication → Users**, cadastre (ou confirme) o usuário **`vinyalonso3@gmail.com`**.
+1. Em **Authentication → Users**, cadastre (ou confirme) o usuário **`odysseyturpp@gmail.com`**.
 2. **Importante:** As regras de segurança exigem `email_verified == true` (`auth.token.email_verified`). Caso a conta tenha sido criada sem verificação automática, envie o e-mail de verificação pela tela de login (`Esqueci minha senha` / fluxo de verificação) ou confirme o status **Verificado** no usuário antes de operar gravações protegidas.
 
 ---
 
 ## 3. Primeiro Acesso (Bootstrap Automático)
 
-Ao realizar o **primeiro login** com **`vinyalonso3@gmail.com`**:
+Ao realizar o **primeiro login** com **`odysseyturpp@gmail.com`**:
 
 1. O serviço `authAndUsersService.ts` executa automaticamente o bootstrap seguro no Cloud Firestore:
    - Cria/atualiza os documentos iniciais em **`usuarios`**, **`perfis`**, **`permissoes`** e **`auth_uid_index`**;
