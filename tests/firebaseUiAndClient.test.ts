@@ -43,6 +43,14 @@ function assert(cond: unknown, msg: string): asserts cond {
   }
 }
 
+function assertEqual<T>(actual: T, expected: T, msg: string): void {
+  if (actual !== expected) {
+    throw new Error(
+      `FALHA DE IGUALDADE UI/CLIENTE (${msg}): esperado=${JSON.stringify(expected)}, obtido=${JSON.stringify(actual)}`
+    );
+  }
+}
+
 function makeUser(perfil: AuthUsuario['perfil'], permissoes: AuthUsuario['permissoes']): AuthUsuario {
   return {
     id: `usr_${perfil}`,
