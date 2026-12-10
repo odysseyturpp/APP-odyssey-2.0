@@ -38,7 +38,7 @@ const rulesContent = fs.readFileSync(rulesPath, 'utf8');
 const ownerEmail = 'odysseyturpp@gmail.com';
 
 assert.match(rulesContent, new RegExp("authEmailLower\\(\\) == '" + ownerEmail + "'"));
-assert.match(rulesContent, new RegExp("incoming\\(\\)\\.email == '" + ownerEmail + "'"));
+assert.match(rulesContent, new RegExp("data\\.master_email == '" + ownerEmail + "'"));
 assert.doesNotMatch(rulesContent, /vinyalonso3@gmail\\.com/);
 
 const dirtyDozenPayloads: DirtyDozenCase[] = [
