@@ -1,0 +1,43 @@
+name: Odyssey Tur - Validacao
+
+on:
+  pull_request:
+    branches:
+      - main
+  push:
+    branches:
+      - feat/acesso-unificado-usuarios
+
+permissions:
+  contents: read
+
+jobs:
+  validar:
+    name: Lint, build e testes
+    runs-on: ubuntu-latest
+    steps:
+      - name: Baixar codigo
+        uses: actions/checkout@v4
+
+      - name: Configurar Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Instalar dependencias
+        run: bun install --frozen-lockfile
+
+      - name: Verificar TypeScript
+        run: bun run lint
+
+      - name: Compilar aplicacao
+        run: bun run build
+
+      - name: Testes de dominio Firebase
+        run: bunx tsx tests/firebaseDomain.test.ts
+
+      - name: Testes de interface e cliente
+        run: bunx tsx tests/firebaseUiAndClient.test.ts
+
+      - name: Validar regras Firestore
+        run: bunx tsx firestore.rules.test.ts
