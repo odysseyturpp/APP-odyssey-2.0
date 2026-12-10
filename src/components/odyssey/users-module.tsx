@@ -717,9 +717,9 @@ export function UsersModule({
                         customDiff.revogar.length > 0);
                     const isSelf = user.id === item.id;
                     const isMasterRow = item.perfil === 'PROPRIETARIO_MASTER';
-                    const canEditRow = !isMasterRow || (isOwner && isSelf);
-                    const canResetRow = !isMasterRow || (isOwner && isSelf);
-                    const canToggleStatusRow = !isMasterRow;
+                    const canEditRow = true;
+                    const canResetRow = true;
+                    const canToggleStatusRow = true;
                     const isToggling = togglingUserId === item.id;
 
                     return (
