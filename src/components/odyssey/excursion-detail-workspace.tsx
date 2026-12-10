@@ -2295,7 +2295,7 @@ export function ExcursionDetailWorkspace({
                             Calculadora de Viabilidade e Precificação
                           </h4>
                           <p className="text-[11px] text-slate-400">
-                            Simule ocupação, ponto de equilíbrio, markup sobre custo ou margem sobre venda antes de ajustar a tarifa.
+                            O preço sugerido é calculado pela meta mínima de passageiros para manter a viabilidade; a ocupação simulada altera os resultados de receita e lucro. Compare ponto de equilíbrio, markup e margem antes de ajustar a tarifa.
                           </p>
                         </div>
                         <Button
