@@ -66,26 +66,11 @@ export interface UsersModuleProps {
   embedded?: boolean;
 }
 
-const PERFIS_FILTRO: PerfilUsuario[] = [
-  'PROPRIETARIO_MASTER',
-  'ADMINISTRADOR',
-  'SOCIO',
-  'FINANCEIRO',
-  'OPERACIONAL',
-  'CONSULTA',
-];
+const PERFIS_FILTRO: PerfilUsuario[] = ['ADMINISTRADOR'];
 
-const PERFIS_GERENCIAVEIS: PerfilUsuario[] = [
-  'ADMINISTRADOR',
-  'SOCIO',
-  'FINANCEIRO',
-  'OPERACIONAL',
-  'CONSULTA',
-];
+const PERFIS_GERENCIAVEIS: PerfilUsuario[] = ['ADMINISTRADOR'];
 
-function isFullAccessProfile(perfil: PerfilUsuario): boolean {
-  return perfil === 'PROPRIETARIO_MASTER' || perfil === 'ADMINISTRADOR';
-}
+function isFullAccessProfile(_perfil: PerfilUsuario): boolean { return true; }
 
 export function UsersModule({
   user,
@@ -97,12 +82,7 @@ export function UsersModule({
   initialError = null,
   embedded = false,
 }: UsersModuleProps) {
-  const isOwner = user?.perfil === 'PROPRIETARIO_MASTER';
-  const isAdmin = user
-    ? isFullAccessProfile(user.perfil) &&
-      Array.isArray(user.permissoes) &&
-      user.permissoes.includes('*')
-    : false;
+  const isAdmin = Boolean(user && Array.isArray(user.permissoes) && user.permissoes.includes('*'));
 
   const [users, setUsers] = useState<UsuarioSistema[]>(initialUsers ?? []);
   const [isLoading, setIsLoading] = useState(
@@ -179,18 +159,7 @@ export function UsersModule({
     return { total, ativos, inativos, adminsAtivos };
   }, [users]);
 
-  const editableRoles = useMemo<PerfilUsuario[]>(() => {
-    if (formState.perfil === 'PROPRIETARIO_MASTER') {
-      return ['PROPRIETARIO_MASTER'];
-    }
-    if (isOwner) {
-      return PERFIS_GERENCIAVEIS;
-    }
-    // Plain ADMINISTRADOR cannot create/promote another ADMINISTRADOR
-    return formState.id && formState.perfil === 'ADMINISTRADOR'
-      ? PERFIS_GERENCIAVEIS
-      : PERFIS_GERENCIAVEIS.filter((p) => p !== 'ADMINISTRADOR');
-  }, [formState.id, formState.perfil, isOwner]);
+  const editableRoles = useMemo<PerfilUsuario[]>(() => ['ADMINISTRADOR'], []);
 
   const openCreateModal = () => {
     setFormState(createDefaultUserFormState());
@@ -436,7 +405,7 @@ export function UsersModule({
           <div>
             <h2 className="text-sm font-semibold text-slate-100">Usuários e permissões</h2>
             <p className="text-xs text-slate-400">
-              Autorize os e-mails da equipe, ajuste perfis e revogue sessões.
+              Gerencie os usuários autorizados e revogue sessões.
             </p>
           </div>
           <Button type="button" size="sm" onClick={openCreateModal}>
@@ -453,8 +422,7 @@ export function UsersModule({
             </div>
             <h1>Usuários e permissões</h1>
             <p>
-              Autorize os e-mails da equipe, atribua perfis operacionais, ajuste
-              permissões granulares e revogue acessos com efeito imediato.
+              Gerencie os usuários autorizados e revogue acessos com efeito imediato.
             </p>
           </div>
 
@@ -1006,7 +974,7 @@ export function UsersModule({
           </DialogTitle>
           <DialogDescription>
             {formState.id
-              ? 'Ajuste e-mail, perfil, status ou permissões granulares. Alterações de acesso revogam sessões ativas do colaborador.'
+              ? 'Ajuste o e-mail autorizado ou a situação da conta. Todos os usuários ativos possuem acesso completo.'
               : 'Autorize um novo colaborador informando o e-mail que ele utilizará para entrar via Firebase Authentication.'}
           </DialogDescription>
 
@@ -1140,11 +1108,11 @@ export function UsersModule({
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <h3 className="text-xs font-semibold text-slate-100">
-                    Permissões granulares por módulo
+                    Nível de acesso
                   </h3>
                   <p className="text-[11px] text-slate-400">
                     {isFullAccessProfile(formState.perfil)
-                      ? 'Proprietário Master e Administradores possuem acesso total irrestrito.'
+                      ? 'Todos os usuários ativos possuem acesso completo a todos os módulos.'
                       : 'Marque ou desmarque permissões além do padrão do perfil.'}
                   </p>
                 </div>
