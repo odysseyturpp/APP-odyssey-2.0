@@ -461,7 +461,18 @@ export async function getMe(
   }
 
   const shouldRecordLogin = Boolean(payload?.registrar_login);
-  if (shouldRecordLogin || userDoc.firebase_uid !== auth.uid) {
+  // O usuário Master é autenticado pelo bootstrap seguro do e-mail verificado.
+  // Não atualize automaticamente usuarios/usr_master_viny durante o login:
+  // a sincronização de campos do perfil pode ser bloqueada pelas regras do
+  // Firestore e impedir o próprio acesso do proprietário. O registro de login
+  // continua sendo gravado em auditoria logo abaixo quando solicitado.
+  const isMasterBootstrapUser =
+    userDoc.id === 'usr_master_viny' && email === MASTER_OWNER_EMAIL;
+
+  if (
+    !isMasterBootstrapUser &&
+    (shouldRecordLogin || userDoc.firebase_uid !== auth.uid)
+  ) {
     await store.updateDoc('usuarios', userDoc.id, {
       firebase_uid: auth.uid,
       ultimo_login_em: nowIso,
