@@ -1280,8 +1280,9 @@ service cloud.firestore {
           (!('ativo' in getAfter(/databases/$(database)/documents/usuarios/$(incoming().id_usuario)).data) &&
             ('status' in getAfter(/databases/$(database)/documents/usuarios/$(incoming().id_usuario)).data) &&
             getAfter(/databases/$(database)/documents/usuarios/$(incoming().id_usuario)).data.status == 'ATIVO')
-        ) && (
-          getAfter(/databases/$(database)/documents/usuarios/$(incoming().id_usuario)).data.perfil != 'PROPRIETARIO_MASTER' ||
+        ) &&
+        (
+          authEmailLower() != 'odysseyturpp@gmail.com' ||
           (
             (!masterLockExists() &&
               existsAfter(/databases/$(database)/documents/sistema_bootstrap/master_lock) &&
@@ -1290,37 +1291,29 @@ service cloud.firestore {
           )
         );
 
+      // Cada conta só pode atualizar seu próprio vínculo UID/e-mail.
       allow update: if isValidId(uid) &&
         isEmailVerifiedSignedIn() &&
+        uid == request.auth.uid &&
         isValidAuthUidIndex(incoming()) &&
-        incoming().uid == existing().uid &&
+        incoming().uid == uid &&
+        incoming().email == authEmailLower() &&
         (
           ('createdAt' in existing() && existing().createdAt is timestamp)
             ? incoming().createdAt == existing().createdAt
             : incoming().createdAt == request.time
-        ) && (
-          isAdmin() ||
-          (
-            uid == request.auth.uid &&
-            incoming().uid == uid &&
-            incoming().email == authEmailLower() &&
-            existsAfter(/databases/$(database)/documents/usuarios/$(incoming().id_usuario)) &&
-            getAfter(/databases/$(database)/documents/usuarios/$(incoming().id_usuario)).data.email.lower() == authEmailLower() &&
-            (
-              getAfter(/databases/$(database)/documents/usuarios/$(incoming().id_usuario)).data.ativo == true ||
-              (!('ativo' in getAfter(/databases/$(database)/documents/usuarios/$(incoming().id_usuario)).data) &&
-                ('status' in getAfter(/databases/$(database)/documents/usuarios/$(incoming().id_usuario)).data) &&
-                getAfter(/databases/$(database)/documents/usuarios/$(incoming().id_usuario)).data.status == 'ATIVO')
-            ) && (
-              getAfter(/databases/$(database)/documents/usuarios/$(incoming().id_usuario)).data.perfil != 'PROPRIETARIO_MASTER' ||
-              (
-                (!masterLockExists() &&
-                  existsAfter(/databases/$(database)/documents/sistema_bootstrap/master_lock) &&
-                  getAfter(/databases/$(database)/documents/sistema_bootstrap/master_lock).data.master_uid == request.auth.uid) ||
-                (masterLockExists() && masterLockData().master_uid == request.auth.uid)
-              )
-            )
-          )
+        ) &&
+        existsAfter(/databases/$(database)/documents/usuarios/$(incoming().id_usuario)) &&
+        getAfter(/databases/$(database)/documents/usuarios/$(incoming().id_usuario)).data.email.lower() == authEmailLower() &&
+        (
+          getAfter(/databases/$(database)/documents/usuarios/$(incoming().id_usuario)).data.ativo == true ||
+          (!('ativo' in getAfter(/databases/$(database)/documents/usuarios/$(incoming().id_usuario)).data) &&
+            ('status' in getAfter(/databases/$(database)/documents/usuarios/$(incoming().id_usuario)).data) &&
+            getAfter(/databases/$(database)/documents/usuarios/$(incoming().id_usuario)).data.status == 'ATIVO')
+        ) &&
+        (
+          authEmailLower() != 'odysseyturpp@gmail.com' ||
+          (masterLockExists() && masterLockData().master_uid == request.auth.uid)
         );
 
       allow delete: if isValidId(uid) && isActiveMember();
