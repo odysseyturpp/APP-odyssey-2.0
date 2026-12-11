@@ -914,6 +914,12 @@ export async function criarExcursao(
   const destino = cleanText(payload.destino, 160);
   const dataSaida = cleanText(payload.data_saida, 24);
   const dataRetorno = cleanText(payload.data_retorno || dataSaida, 24);
+  const isIsoDate = (value: string): boolean => {
+    if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(value)) return false;
+    const [year, month, day] = value.split('-').map(Number);
+    const date = new Date(Date.UTC(year, month - 1, day));
+    return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day;
+  };
   const chaveIdempotencia = cleanText(payload.chave_idempotencia, 160);
   const excId = chaveIdempotencia ? `exc_${await sha256Hex(chaveIdempotencia)}` : generateId('exc');
   const quantidadeAuxiliar =
@@ -937,6 +943,18 @@ export async function criarExcursao(
       'Informe título, destino, data de saída e veículo da excursão.'
     );
   }
+  if (!isIsoDate(dataSaida) || !isIsoDate(dataRetorno)) {
+    throw new OdysseyServiceError('VALIDACAO_DATA', 'Informe datas válidas no formato AAAA-MM-DD.');
+  }
+  if (payload.data_limite_quitacao && !isIsoDate(cleanText(payload.data_limite_quitacao, 24))) {
+    throw new OdysseyServiceError('VALIDACAO_DATA', 'A data limite de quitação é inválida.');
+  }
+  if (!Number.isFinite(Number(payload.preco_venda_padrao))) {
+    throw new OdysseyServiceError('VALIDACAO_PRECO', 'Informe um preço de venda válido.');
+  }
+  if (payload.status && !['ABERTA', 'PLANEJAMENTO'].includes(payload.status)) {
+    throw new OdysseyServiceError('VALIDACAO_STATUS', 'O status informado para a excursão é inválido.');
+  }
   if (dataRetorno < dataSaida) {
     throw new OdysseyServiceError(
       'VALIDACAO_DATA',
@@ -958,7 +976,7 @@ export async function criarExcursao(
   });
 
   for (const other of allExcursoes) {
-    if (['CANCELADA', 'CONCLUIDA'].includes(other.status)) continue;
+    if (other.id === excId || ['CANCELADA', 'CONCLUIDA'].includes(other.status)) continue;
     if (
       datasSeSobrepoem(
         dataSaida,
@@ -1002,11 +1020,42 @@ export async function criarExcursao(
       );
     }
 
-    const capLegal = Math.min(
-      Math.max(1, Math.trunc(Number(payload.capacidade_legal_passageiros ?? veiculo.capacidade_legal_passageiros))),
-      200
-    );
-    const qtdFisicos = Math.max(1, Math.trunc(Number(veiculo.qtd_assentos_fisicos_passageiros || capLegal)));
+    const capLegal = Math.trunc(Number(
+      payload.capacidade_legal_passageiros ?? veiculo.capacidade_legal_passageiros
+    ));
+    const qtdFisicos = Math.trunc(Number(
+      veiculo.qtd_assentos_fisicos_passageiros || capLegal
+    ));
+    if (
+      !Number.isInteger(capLegal) || capLegal < 1 || capLegal > 200 ||
+      capLegal > Number(veiculo.capacidade_legal_passageiros) ||
+      !Number.isInteger(qtdFisicos) || qtdFisicos < 1 || qtdFisicos > 200 ||
+      capLegal > qtdFisicos
+    ) {
+      throw new OdysseyServiceError(
+        'VALIDACAO_CAPACIDADE',
+        'A capacidade legal deve ser positiva e não pode exceder a capacidade legal ou física do veículo.'
+      );
+    }
+    const qtdMinima = Math.trunc(Number(
+      payload.qtd_minima_viabilidade ?? payload.qtd_base_planejada ?? capLegal
+    ));
+    const qtdBase = Math.trunc(Number(payload.qtd_base_planejada || capLegal));
+    if (
+      !Number.isInteger(qtdMinima) || qtdMinima < 1 || qtdMinima > capLegal ||
+      !Number.isInteger(qtdBase) || qtdBase < 1 || qtdBase > capLegal
+    ) {
+      throw new OdysseyServiceError(
+        'VALIDACAO_META',
+        'A meta mínima e a quantidade base planejada devem ficar entre 1 e a capacidade legal.'
+      );
+    }
+    if (3 + qtdFisicos + quantidadeAuxiliar > 500) {
+      throw new OdysseyServiceError(
+        'LIMITE_DOCUMENTOS',
+        'A quantidade de assentos e itens auxiliares excede o limite de gravação do Firestore.'
+      );
+    }
     const { dias, noites } = calcularDiasNoites(dataSaida, dataRetorno);
 
     const codigo =
@@ -1043,11 +1092,8 @@ export async function criarExcursao(
       qtd_assentos_fisicos_passageiros: qtdFisicos,
       qtd_assentos_bloqueados: 0,
       assentos_reservados_count: 0,
-      qtd_minima_viabilidade: Math.max(
-        1,
-        Math.trunc(Number(payload.qtd_minima_viabilidade ?? payload.qtd_base_planejada ?? capLegal))
-      ),
-      qtd_base_planejada: Math.max(1, Math.trunc(Number(payload.qtd_base_planejada || capLegal))),
+      qtd_minima_viabilidade: qtdMinima,
+      qtd_base_planejada: qtdBase,
       cidades_roteiro: sanitizeCidadesRoteiro(payload.cidades_roteiro),
       preco_venda_padrao_centavos: precoCentavos,
       sinal_minimo_percentual: Number(payload.sinal_minimo_percentual ?? 30),
