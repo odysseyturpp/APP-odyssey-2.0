@@ -87,7 +87,7 @@ A organização será aplicada gradualmente. Não mover centenas de arquivos de 
 - Criar testes unitários para esses contratos.
 
 ### Fase 2 — núcleo operacional
-- Reconstruir primeiro o fluxo de excursões e frota, incluindo conflito de agenda, capacidade, assentos gerados e idempotência.
+- Reconstruir o serviço único de excursões, reunindo cadastro/edição/cancelamento, frota e agenda, capacidade, assentos, roteiro, embarques, serviços e todo o cálculo econômico da excursão. O cálculo de custos permanece no domínio de excursões, integrado ao financeiro apenas para registrar despesas, pagamentos e valores realizados — não será criado um serviço de custos de excursão separado.
 - Definir transação única e verificável para cada comando operacional.
 - Cobrir regras Firestore no emulador e concorrência.
 - Manter os mesmos DTOs e compatibilidade com as telas existentes.
