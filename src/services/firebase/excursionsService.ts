@@ -1313,12 +1313,13 @@ export async function atualizarExcursao(
       'Capacidade legal, meta mínima e base planejada devem respeitar simultaneamente a capacidade legal e os assentos físicos do veículo.'
     );
   }
+  let vehicleConflicts: ExcursaoDoc[] = [];
   if (targetVeiculoId) {
-    const conflicts = await store.listDocs<ExcursaoDoc>('excursoes', {
+    vehicleConflicts = await store.listDocs<ExcursaoDoc>('excursoes', {
       filters: [{ field: 'id_veiculo', op: '==', value: targetVeiculoId }],
       limitCount: 200,
     });
-    for (const other of conflicts) {
+    for (const other of vehicleConflicts) {
       if (other.id === existing.id) continue;
       if (['CANCELADA', 'CONCLUIDA'].includes(other.status)) continue;
       if (
@@ -1390,7 +1391,31 @@ export async function atualizarExcursao(
     updatedAt: store.serverTimestampValue(),
   };
 
-  await store.updateDoc('excursoes', existing.id, patch);
+  await store.runTransaction(async (tx) => {
+    const freshExc = await tx.getDoc<ExcursaoDoc>('excursoes', existing.id);
+    if (!freshExc) throw new OdysseyServiceError('NAO_ENCONTRADO', 'Excursão não encontrada.');
+    const vehicle = await tx.getDoc<VeiculoRegistro & { excursao_alocacoes?: Array<{ id_excursao: string; data_saida: string; data_retorno: string; status: string }>; revision_alocacao?: number }>('veiculos', targetVeiculoId);
+    if (!vehicle || vehicle.status !== 'ATIVO') throw new OdysseyServiceError('VEICULO_INDISPONIVEL', 'O veículo vinculado não existe ou não está ativo.');
+    const allocations = Array.isArray(vehicle.excursao_alocacoes)
+      ? vehicle.excursao_alocacoes
+      : vehicleConflicts.map((other) => ({ id_excursao: other.id, data_saida: other.data_saida, data_retorno: other.data_retorno || other.data_saida, status: other.status }));
+    for (const other of allocations) {
+      if (other.id_excursao === existing.id || ['CANCELADA', 'CONCLUIDA'].includes(other.status)) continue;
+      if (datasSeSobrepoem(nextSaida, nextRetorno, other.data_saida, other.data_retorno || other.data_saida)) {
+        throw new OdysseyServiceError('CONFLITO_VEICULO', 'Veículo já alocado em ' + other.id_excursao + ' no período selecionado.');
+      }
+    }
+    const ts = store.serverTimestampValue();
+    await tx.updateDoc('excursoes', existing.id, { ...patch, updatedAt: ts });
+    await tx.updateDoc('veiculos', vehicle.id, {
+      excursao_alocacoes: [
+        ...allocations.filter((item) => item.id_excursao !== existing.id),
+        { id_excursao: existing.id, data_saida: nextSaida, data_retorno: nextRetorno, status: String(patch.status || existing.status) },
+      ],
+      revision_alocacao: Number(vehicle.revision_alocacao || 0) + 1,
+      updatedAt: ts,
+    });
+  });
 
   if (Array.isArray(payload.embarques)) {
     await salvarEmbarquesExcursao(store, {
