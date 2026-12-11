@@ -1066,7 +1066,7 @@ export async function criarExcursao(
 
     // Se o veículo mudou desde a leitura da agenda, aborta e repete a consulta.
     // A gravação de updatedAt abaixo serializa criações concorrentes no mesmo veículo.
-    if (veiculo.updatedAt !== veiculoAgenda.updatedAt) {
+    if (Number(veiculo.agenda_revision ?? 0) !== Number(veiculoAgenda.agenda_revision ?? 0)) {
       throw new OdysseyServiceError(
         'AGENDA_VEICULO_ALTERADA',
         'A agenda do veículo foi alterada durante o cadastro; a validação será refeita.'
@@ -1118,7 +1118,10 @@ export async function criarExcursao(
     const ts = store.serverTimestampValue();
     // Escrita no documento do veículo funciona como mutex transacional:
     // outra criação concorrente para este veículo terá de repetir a leitura da agenda.
-    await tx.updateDoc('veiculos', veiculo.id, { updatedAt: ts });
+    await tx.updateDoc('veiculos', veiculo.id, {
+      agenda_revision: Number(veiculo.agenda_revision ?? 0) + 1,
+      updatedAt: ts,
+    });
     const excDoc: ExcursaoDoc = {
       id: excId,
       codigo_excursao: codigo,
