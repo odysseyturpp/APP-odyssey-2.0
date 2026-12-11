@@ -162,6 +162,7 @@ async function run() {
         qtd_assentos_fisicos_passageiros: 10,
         qtd_minima_viabilidade: 8,
         qtd_base_planejada: 8,
+        cidades_roteiro: [{ cidade: 'Cidade 1', uf: 'SP', ordem: 1, qtd_noites: 0, observacoes: '' }, { cidade: 'Cidade 2', uf: 'SP', ordem: 2, qtd_noites: 0, observacoes: '' }, { cidade: 'Cidade 3', uf: 'SP', ordem: 3, qtd_noites: 0, observacoes: '' }, { cidade: 'Cidade 4', uf: 'SP', ordem: 4, qtd_noites: 0, observacoes: '' }, { cidade: 'Cidade 5', uf: 'SP', ordem: 5, qtd_noites: 0, observacoes: '' }, { cidade: 'Cidade 6', uf: 'SP', ordem: 6, qtd_noites: 0, observacoes: '' }, { cidade: 'Cidade 7', uf: 'SP', ordem: 7, qtd_noites: 0, observacoes: '' }, { cidade: 'Cidade 8', uf: 'SP', ordem: 8, qtd_noites: 0, observacoes: '' }, { cidade: 'Cidade 9', uf: 'SP', ordem: 9, qtd_noites: 0, observacoes: '' }, { cidade: 'Cidade 10', uf: 'SP', ordem: 10, qtd_noites: 0, observacoes: '' }, { cidade: 'Cidade 11', uf: 'SP', ordem: 11, qtd_noites: 0, observacoes: '' }, { cidade: 'Cidade 12', uf: 'SP', ordem: 12, qtd_noites: 0, observacoes: '' }, { cidade: 'Cidade 13', uf: 'SP', ordem: 13, qtd_noites: 0, observacoes: '' }, { cidade: 'Cidade 14', uf: 'SP', ordem: 14, qtd_noites: 0, observacoes: '' }, { cidade: 'Cidade 15', uf: 'SP', ordem: 15, qtd_noites: 0, observacoes: '' }, { cidade: 'Cidade 16', uf: 'SP', ordem: 16, qtd_noites: 0, observacoes: '' }, { cidade: 'Cidade 17', uf: 'SP', ordem: 17, qtd_noites: 0, observacoes: '' }, { cidade: 'Cidade 18', uf: 'SP', ordem: 18, qtd_noites: 0, observacoes: '' }, { cidade: 'Cidade 19', uf: 'SP', ordem: 19, qtd_noites: 0, observacoes: '' }, { cidade: 'Cidade 20', uf: 'SP', ordem: 20, qtd_noites: 0, observacoes: '' }, { cidade: 'Cidade 21', uf: 'SP', ordem: 21, qtd_noites: 0, observacoes: '' }],
         preco_venda_padrao_centavos: 75000,
         status: 'ABERTA',
         createdAt: serverTimestamp(),
@@ -213,6 +214,20 @@ async function run() {
     }));
     await assertSucceeds(getDoc(doc(activeDb, 'excursoes', txExcursaoId)));
     await assertSucceeds(getDoc(doc(activeDb, 'veiculos', 'veiculo_atomic')));
+
+    // O modelo de custos aceita os estágios contratual/incorrido usados pelo serviço.
+    await assertSucceeds(setDoc(doc(activeDb, 'custos', 'custo_etapa_contratado'), {
+      id: 'custo_etapa_contratado',
+      id_excursao: txExcursaoId,
+      categoria: 'FRETAMENTO',
+      tipo_custo: 'FIXO',
+      valor_centavos: 100000,
+      valor_unitario_previsto_centavos: 100000,
+      valor_contratado_centavos: 95000,
+      etapa_custo: 'CONTRATADO',
+      data_contratacao: '2026-12-11',
+      updatedAt: serverTimestamp(),
+    }));
 
     // A reserva cancelada mantém multa, saldo de multa e devolução pendente separados.
     await env.withSecurityRulesDisabled(async (context) => {
