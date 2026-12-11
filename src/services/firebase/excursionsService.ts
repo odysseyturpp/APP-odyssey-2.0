@@ -1,6 +1,5 @@
 import { calculateExcursionEconomics } from '../../lib/odyssey/excursionEconomics';
 import {
-  calcPercentCentavos,
   fromCentavos,
   roundPercent,
   toCentavos,
@@ -387,6 +386,7 @@ export async function buildPainelFinanceiroExcursaoData(
     tipo_custo: c.tipo_custo === 'FIXO' ? 'FIXO' as const : 'VARIAVEL_PASSAGEIRO' as const,
     categoria: c.categoria,
     grupo_categoria: c.grupo_categoria,
+    fator_quantidade: c.fator_quantidade,
     status: c.status,
     valor_centavos: c.valor_centavos,
     valor_unitario_previsto_centavos: c.valor_unitario_previsto_centavos,
@@ -1713,9 +1713,6 @@ export async function criarSimulacaoOcupacao(
     motivo: `${exc.codigo_excursao} - ${simDoc.nome_simulacao}`,
     dados_depois: simDoc,
   });
-
-  // Referencia utilitário para evitar lint unused se não usado acima
-  void calcPercentCentavos;
 
   return {
     simulacao: {
