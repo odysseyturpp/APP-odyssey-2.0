@@ -11,6 +11,7 @@ import {
   datasSeSobrepoem,
   generateId,
   nextSequentialCode,
+  sha256Hex,
 } from './helpers';
 import {
   OdysseyServiceError,
@@ -913,6 +914,8 @@ export async function criarExcursao(
   const destino = cleanText(payload.destino, 160);
   const dataSaida = cleanText(payload.data_saida, 24);
   const dataRetorno = cleanText(payload.data_retorno || dataSaida, 24);
+  const chaveIdempotencia = cleanText(payload.chave_idempotencia, 160);
+  const excId = chaveIdempotencia ? `exc_${await sha256Hex(chaveIdempotencia)}` : generateId('exc');
   if (!titulo || !destino || !dataSaida || !payload.id_veiculo) {
     throw new OdysseyServiceError(
       'VALIDACAO_OBRIGATORIA',
@@ -926,19 +929,10 @@ export async function criarExcursao(
     );
   }
 
-  if (payload.chave_idempotencia) {
-    const dup = await store.listDocs<ExcursaoDoc>('excursoes', {
-      filters: [
-        {
-          field: 'chave_idempotencia',
-          op: '==',
-          value: payload.chave_idempotencia,
-        },
-      ],
-      limitCount: 2,
-    });
-    if (dup[0]) {
-      const det = await detalharExcursao(store, dup[0].id);
+  if (chaveIdempotencia) {
+    const dup = await store.getDoc<ExcursaoDoc>('excursoes', excId);
+    if (dup) {
+      const det = await detalharExcursao(store, excId);
       return { ...det, idempotente: true };
     }
   }
@@ -973,8 +967,15 @@ export async function criarExcursao(
     );
   }
 
-  const excId = generateId('exc');
+  let idempotente = false;
   await store.runTransaction(async (tx) => {
+    if (chaveIdempotencia) {
+      const duplicate = await tx.getDoc<ExcursaoDoc>('excursoes', excId);
+      if (duplicate) {
+        idempotente = true;
+        return;
+      }
+    }
     const veiculo = await tx.getDoc<VeiculoRegistro>('veiculos', payload.id_veiculo);
     if (!veiculo) {
       throw new OdysseyServiceError('NAO_ENCONTRADO', 'Veículo não encontrado.');
@@ -1036,7 +1037,7 @@ export async function criarExcursao(
       preco_venda_padrao_centavos: precoCentavos,
       sinal_minimo_percentual: Number(payload.sinal_minimo_percentual ?? 30),
       data_limite_quitacao: cleanText(payload.data_limite_quitacao, 24),
-      chave_idempotencia: cleanText(payload.chave_idempotencia, 160),
+      chave_idempotencia: chaveIdempotencia,
       status: payload.status || 'ABERTA',
     };
 
@@ -1085,6 +1086,11 @@ export async function criarExcursao(
       dados_depois: excDoc,
     });
   });
+
+  if (idempotente) {
+    const det = await detalharExcursao(store, excId);
+    return { ...det, idempotente: true };
+  }
 
   if (Array.isArray(payload.embarques) && payload.embarques.length > 0) {
     await salvarEmbarquesExcursao(store, {
