@@ -68,7 +68,7 @@ export function calculateExcursionEconomics(
   );
 
   const normalizeCategory = (value?: string) =>
-    (value || '').normalize('NFD').replace(/[\\u0300-\\u036f]/g, '').toUpperCase();
+    (value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase();
   const active = input.custos.filter(
     (cost) => cost.status !== 'CANCELADO' && cost.status !== 'INATIVO'
   );
