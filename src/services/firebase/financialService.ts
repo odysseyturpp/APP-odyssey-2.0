@@ -186,25 +186,20 @@ export async function painelFinanceiroExcursao(
     throw new OdysseyServiceError('NAO_ENCONTRADO', 'Excursão não encontrada.');
   }
   const [assentos, reservas, resPax, custos, despesas] = await Promise.all([
-    store.listDocs<AssentoDoc>('assentos', {
+    store.listDocsAll<AssentoDoc>('assentos', {
       filters: [{ field: 'id_excursao', op: '==', value: id_excursao }],
-      limitCount: 300,
     }),
-    store.listDocs<ReservaDoc>('reservas', {
+    store.listDocsAll<ReservaDoc>('reservas', {
       filters: [{ field: 'id_excursao', op: '==', value: id_excursao }],
-      limitCount: 500,
     }),
-    store.listDocs<Record<string, unknown>>('reserva_passageiros', {
+    store.listDocsAll<Record<string, unknown>>('reserva_passageiros', {
       filters: [{ field: 'id_excursao', op: '==', value: id_excursao }],
-      limitCount: 1000,
     }),
-    store.listDocs<Record<string, unknown>>('custos', {
+    store.listDocsAll<Record<string, unknown>>('custos', {
       filters: [{ field: 'id_excursao', op: '==', value: id_excursao }],
-      limitCount: 200,
     }),
-    store.listDocs<DespesaDoc>('despesas', {
+    store.listDocsAll<DespesaDoc>('despesas', {
       filters: [{ field: 'id_excursao', op: '==', value: id_excursao }],
-      limitCount: 300,
     }),
   ]);
   const ocupacao = computeOcupacaoLive(
@@ -235,9 +230,8 @@ export async function gerarParcelas(
     );
   }
 
-  const existingParcelas = await store.listDocs<ParcelaDoc>('parcelas', {
+  const existingParcelas = await store.listDocsAll<ParcelaDoc>('parcelas', {
     filters: [{ field: 'id_origem', op: '==', value: payload.id_reserva }],
-    limitCount: 120,
   });
 
   const novas = await store.runTransaction(async (tx) => {
@@ -390,13 +384,11 @@ export async function registrarPagamento(
       filters: [{ field: 'id_origem', op: '==', value: payload.id_reserva }],
       limitCount: 120,
     }),
-    store.listDocs<AssentoDoc>('assentos', {
+    store.listDocsAll<AssentoDoc>('assentos', {
       filters: [{ field: 'id_reserva_atual', op: '==', value: payload.id_reserva }],
-      limitCount: 100,
     }),
-    store.listDocs<Record<string, unknown>>('receitas', {
+    store.listDocsAll<Record<string, unknown>>('receitas', {
       filters: [{ field: 'id_origem', op: '==', value: payload.id_reserva }],
-      limitCount: 10,
     }),
   ]);
 
@@ -691,13 +683,11 @@ export async function confirmarPagamentoPendente(
   }
 
   const [parcelas, assentos] = await Promise.all([
-    store.listDocs<ParcelaDoc>('parcelas', {
+    store.listDocsAll<ParcelaDoc>('parcelas', {
       filters: [{ field: 'id_origem', op: '==', value: pg.id_origem }],
-      limitCount: 120,
     }),
-    store.listDocs<AssentoDoc>('assentos', {
+    store.listDocsAll<AssentoDoc>('assentos', {
       filters: [{ field: 'id_reserva_atual', op: '==', value: pg.id_origem }],
-      limitCount: 100,
     }),
   ]);
 
@@ -872,9 +862,8 @@ export async function alocarPagamento(
   if (!pg) {
     throw new OdysseyServiceError('NAO_ENCONTRADO', 'Pagamento não encontrado.');
   }
-  const existingAlocs = await store.listDocs<AlocacaoDoc>('alocacoes_pagamento', {
+  const existingAlocs = await store.listDocsAll<AlocacaoDoc>('alocacoes_pagamento', {
     filters: [{ field: 'id_pagamento', op: '==', value: pg.id }],
-    limitCount: 100,
   });
 
   await store.runTransaction(async (tx) => {
@@ -1455,9 +1444,9 @@ export async function listarLancamentosFinanceiros(
 ): Promise<LancamentoFinanceiroRegistro[]> {
   await requireAuthenticatedActor(store, 'financeiro:ler');
   const [docs, clientes, fornecedores] = await Promise.all([
-    store.listDocs<LancamentoDoc>('lancamentos_financeiros', { limitCount: 1000 }),
-    store.listDocs<Record<string, unknown>>('clientes', { limitCount: 500 }),
-    store.listDocs<Record<string, unknown>>('fornecedores', { limitCount: 300 }),
+    store.listDocsAll<LancamentoDoc>('lancamentos_financeiros'),
+    store.listDocsAll<Record<string, unknown>>('clientes'),
+    store.listDocsAll<Record<string, unknown>>('fornecedores'),
   ]);
 
   const cliMap = new Map(clientes.map((c) => [String(c.id), String(c.nome_completo || '')]));
@@ -1649,11 +1638,11 @@ export async function obterVisaoGeralFinanceiro(
     clientes,
     fornecedores,
   ] = await Promise.all([
-    store.listDocs<ExcursaoDoc>('excursoes', { limitCount: 400 }),
-    store.listDocs<ReservaDoc>('reservas', { limitCount: 1000 }),
-    store.listDocs<ParcelaDoc>('parcelas', { limitCount: 1000 }),
-    store.listDocs<DespesaDoc>('despesas', { limitCount: 500 }),
-    store.listDocs<Record<string, unknown>>('vendas', { limitCount: 500 }),
+    store.listDocsAll<ExcursaoDoc>('excursoes'),
+    store.listDocsAll<ReservaDoc>('reservas'),
+    store.listDocsAll<ParcelaDoc>('parcelas'),
+    store.listDocsAll<DespesaDoc>('despesas'),
+    store.listDocsAll<Record<string, unknown>>('vendas'),
     listarLancamentosFinanceiros(store),
     store.listDocs<Record<string, unknown>>('clientes', { limitCount: 500 }),
     store.listDocs<Record<string, unknown>>('fornecedores', { limitCount: 300 }),
