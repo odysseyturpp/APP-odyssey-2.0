@@ -70,6 +70,7 @@ async function run() {
     await seedActiveMember('uid-active', 'ativo@example.com', 'usr_active');
     await seedActiveMember('uid-inactive', 'inativo@example.com', 'usr_inactive', false);
     await seedActiveMember('uid-nonpartner', 'operacional@example.com', 'usr_nonpartner', true, 'OPERACIONAL');
+    await seedActiveMember('uid-partner', 'socio@example.com', 'usr_partner', true, 'SOCIO');
     await seedActiveMember('uid-master', 'odysseyturpp@gmail.com', 'usr_master', true, 'PROPRIETARIO_MASTER');
     await env.withSecurityRulesDisabled(async (context) => {
       await setDoc(doc(context.firestore(), 'sistema_bootstrap', 'master_lock'), {
@@ -168,6 +169,12 @@ async function run() {
       email_verified: false,
     }).firestore();
     await assertFails(getDoc(doc(unverifiedDb, 'clientes', 'cliente_existente')));
+
+    const partnerDb = env.authenticatedContext('uid-partner', {
+      email: 'socio@example.com',
+      email_verified: true,
+    }).firestore();
+    await assertSucceeds(getDoc(doc(partnerDb, 'clientes', 'cliente_existente')));
 
     const nonPartnerDb = env.authenticatedContext('uid-nonpartner', {
       email: 'operacional@example.com',
