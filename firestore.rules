@@ -165,7 +165,7 @@ service cloud.firestore {
         data.keys().hasOnly([
           'id', 'username', 'nome_completo', 'email', 'firebase_uid', 'perfil',
           'permissoes', 'permissoes_extras', 'permissoes_customizadas_json', 'ativo', 'session_ttl_horas',
-          'sessoes_invalidas_antes_em', 'ultimo_login_em', 'createdAt', 'updatedAt', 'excursao_alocacoes', 'revision_alocacao'
+          'sessoes_invalidas_antes_em', 'ultimo_login_em', 'createdAt', 'updatedAt'
         ]) &&
         isValidId(data.id) &&
         isNonEmptyStr(data.username, 80) &&
@@ -398,7 +398,7 @@ service cloud.firestore {
           'capacidade_legal_passageiros', 'qtd_assentos_fisicos_passageiros',
           'qtd_assentos_tripulacao_cabine', 'qtd_andares', 'layout_mapa_json', 'possui_ar_condicionado',
           'possui_sanitario', 'possui_wifi', 'placa', 'observacoes', 'status',
-          'createdAt', 'updatedAt'
+          'createdAt', 'updatedAt', 'excursao_alocacoes', 'revision_alocacao'
         ]) &&
         isValidId(data.id) &&
         isOptStr(data, 'id_fornecedor', 128) &&
