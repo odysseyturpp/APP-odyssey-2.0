@@ -1097,11 +1097,13 @@ export async function estornarPagamento(
         parcela.valor_pago_centavos = nextPagoParcela;
         await tx.updateDoc('parcelas', parcela.id, {
           valor_pago_centavos: nextPagoParcela,
-          status_parcela: deriveParcelaStatus(
-            parcela.valor_parcela_centavos,
-            nextPagoParcela,
-            parcela.data_vencimento
-          ),
+          status_parcela: parcela.status_parcela === 'CANCELADA'
+            ? 'CANCELADA'
+            : deriveParcelaStatus(
+                parcela.valor_parcela_centavos,
+                nextPagoParcela,
+                parcela.data_vencimento
+              ),
           updatedAt: ts,
         });
       }
