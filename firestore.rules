@@ -165,7 +165,7 @@ service cloud.firestore {
         data.keys().hasOnly([
           'id', 'username', 'nome_completo', 'email', 'firebase_uid', 'perfil',
           'permissoes', 'permissoes_extras', 'permissoes_customizadas_json', 'ativo', 'session_ttl_horas',
-          'sessoes_invalidas_antes_em', 'ultimo_login_em', 'createdAt', 'updatedAt'
+          'sessoes_invalidas_antes_em', 'ultimo_login_em', 'createdAt', 'updatedAt', 'excursao_alocacoes', 'revision_alocacao'
         ]) &&
         isValidId(data.id) &&
         isNonEmptyStr(data.username, 80) &&
@@ -416,6 +416,8 @@ service cloud.firestore {
         isOptStr(data, 'placa', 20) &&
         isOptStr(data, 'observacoes', 1000) &&
         data.status in ['ATIVO', 'MANUTENCAO', 'EM_MANUTENCAO', 'INATIVO'] &&
+        (!('excursao_alocacoes' in data) || (data.excursao_alocacoes is list && data.excursao_alocacoes.size() <= 200)) &&
+        isOptIntNonNeg(data, 'revision_alocacao') &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -1575,7 +1577,7 @@ service cloud.firestore {
             'capacidade_legal_passageiros', 'qtd_assentos_fisicos_passageiros',
             'qtd_assentos_tripulacao_cabine', 'qtd_andares', 'layout_mapa_json',
             'possui_ar_condicionado', 'possui_sanitario', 'possui_wifi', 'placa',
-            'observacoes', 'status', 'updatedAt'
+            'observacoes', 'status', 'excursao_alocacoes', 'revision_alocacao', 'updatedAt'
           ])
         );
       allow delete: if isActiveMember();
