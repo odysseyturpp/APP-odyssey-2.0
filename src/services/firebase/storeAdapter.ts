@@ -53,10 +53,6 @@ export interface OdysseyStoreTransaction {
     collectionName: string,
     id: string
   ): Promise<T | null>;
-  listDocs<T = Record<string, unknown>>(
-    collectionName: string,
-    options?: ListDocsOptions
-  ): Promise<T[]>;
   setDoc(
     collectionName: string,
     id: string,
@@ -300,25 +296,6 @@ export class FirestoreWebStore implements OdysseyStore {
             const snap = await firestoreTx.get(doc(db, collectionName, id));
             if (!snap.exists()) return null;
             return normalizeDocValues<D>(snap.data(), snap.id);
-          } catch (error) {
-            if (error instanceof OdysseyServiceError) throw error;
-            handleFirestoreError(error, OperationType.GET, path);
-          }
-        },
-        listDocs: async <D = Record<string, unknown>>(
-          collectionName: string,
-          options?: ListDocsOptions
-        ): Promise<D[]> => {
-          const constraints: QueryConstraint[] = [];
-          for (const filter of options?.filters ?? []) {
-            constraints.push(firestoreWhere(filter.field, filter.op, filter.value));
-          }
-          constraints.push(firestoreLimit(options?.limitCount ?? 500));
-          const q = query(collection(db, collectionName), ...constraints);
-          const path = collectionName;
-          try {
-            const snap = await firestoreTx.get(q);
-            return snap.docs.map((item) => normalizeDocValues<D>(item.data(), item.id) as D);
           } catch (error) {
             if (error instanceof OdysseyServiceError) throw error;
             handleFirestoreError(error, OperationType.GET, path);
@@ -607,36 +584,6 @@ export class InMemoryFirestoreStore implements OdysseyStore {
           readVersions.set(k, this.versions.get(k) ?? 0);
           const d = this.getCol(collectionName).get(id);
           return this.cloneWithTsMeta<D>(collectionName, id, d);
-        },
-        listDocs: async <D = Record<string, unknown>>(
-          collectionName: string,
-          options?: ListDocsOptions
-        ): Promise<D[]> => {
-          if (hasWritten) {
-            throw new OdysseyServiceError(
-              'TRANSACAO_INVALIDA',
-              'Firestore exige que todas as leituras ocorram antes das escritas na transação.'
-            );
-          }
-          const col = this.getCol(collectionName);
-          const items: D[] = [];
-          for (const [docId, value] of col.entries()) {
-            readVersions.set(this.keyOf(collectionName, docId), this.versions.get(this.keyOf(collectionName, docId)) ?? 0);
-            let match = true;
-            for (const filter of options?.filters ?? []) {
-              const fieldValue = value[filter.field];
-              if (filter.op === '==') match = fieldValue === filter.value;
-              else if (filter.op === 'in') match = Array.isArray(filter.value) && filter.value.includes(fieldValue);
-              else if (filter.op === 'array-contains') match = Array.isArray(fieldValue) && fieldValue.includes(filter.value);
-              if (!match) break;
-            }
-            if (match) {
-              const cloned = this.cloneWithTsMeta<D>(collectionName, docId, value);
-              if (cloned) items.push(cloned);
-            }
-            if (items.length >= (options?.limitCount ?? 500)) break;
-          }
-          return items;
         },
         setDoc: async (
           collectionName: string,
