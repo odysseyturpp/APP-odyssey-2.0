@@ -116,9 +116,9 @@ export async function listarReservas(
   }
 
   const [reservas, excursoes, clientes] = await Promise.all([
-    store.listDocs<ReservaDoc>('reservas', { filters, limitCount: 1000 }),
-    store.listDocs<ExcursaoDoc>('excursoes', { limitCount: 400 }),
-    store.listDocs<Record<string, unknown>>('clientes', { limitCount: 500 }),
+    store.listDocsAll<ReservaDoc>('reservas', { filters }),
+    store.listDocsAll<ExcursaoDoc>('excursoes'),
+    store.listDocsAll<Record<string, unknown>>('clientes'),
   ]);
 
   const excMap = new Map(excursoes.map((e) => [e.id, e]));
@@ -186,26 +186,22 @@ export async function detalharReserva(
   ] = await Promise.all([
     store.getDoc<ExcursaoDoc>('excursoes', res.id_excursao),
     store.getDoc<Record<string, unknown>>('clientes', res.id_cliente_titular),
-    store.listDocs<ReservaPassageiroDoc>('reserva_passageiros', {
+    store.listDocsAll<ReservaPassageiroDoc>('reserva_passageiros', {
       filters: [{ field: 'id_reserva', op: '==', value: res.id }],
-      limitCount: 100,
     }),
-    store.listDocs<Record<string, unknown>>('passageiros', { limitCount: 500 }),
-    store.listDocs<Record<string, unknown>>('embarques', {
+    store.listDocsAll<Record<string, unknown>>('passageiros'),
+    store.listDocsAll<Record<string, unknown>>('embarques', {
       filters: [{ field: 'id_excursao', op: '==', value: res.id_excursao }],
-      limitCount: 100,
     }),
-    store.listDocs<Record<string, unknown>>('pontos_embarque', { limitCount: 300 }),
+    store.listDocsAll<Record<string, unknown>>('pontos_embarque'),
     canFinance
-      ? store.listDocs<Record<string, unknown>>('parcelas', {
+      ? store.listDocsAll<Record<string, unknown>>('parcelas', {
           filters: [{ field: 'id_origem', op: '==', value: res.id }],
-          limitCount: 100,
         })
       : Promise.resolve([]),
     canFinance
-      ? store.listDocs<Record<string, unknown>>('pagamentos', {
+      ? store.listDocsAll<Record<string, unknown>>('pagamentos', {
           filters: [{ field: 'id_origem', op: '==', value: res.id }],
-          limitCount: 100,
         })
       : Promise.resolve([]),
   ]);
@@ -323,17 +319,14 @@ export async function criarPreReserva(
   // Pré-consulta IDs existentes na excursão para revalidar atômica e estritamente dentro da transação
   const [existingResPaxForExc, existingAssentosExc, existingReservasExc] =
     await Promise.all([
-      store.listDocs<ReservaPassageiroDoc>('reserva_passageiros', {
+      store.listDocsAll<ReservaPassageiroDoc>('reserva_passageiros', {
         filters: [{ field: 'id_excursao', op: '==', value: payload.id_excursao }],
-        limitCount: 500,
       }),
-      store.listDocs<AssentoDoc>('assentos', {
+      store.listDocsAll<AssentoDoc>('assentos', {
         filters: [{ field: 'id_excursao', op: '==', value: payload.id_excursao }],
-        limitCount: 300,
       }),
-      store.listDocs<ReservaDoc>('reservas', {
+      store.listDocsAll<ReservaDoc>('reservas', {
         filters: [{ field: 'id_excursao', op: '==', value: payload.id_excursao }],
-        limitCount: 500,
       }),
     ]);
 
@@ -772,12 +765,9 @@ export async function trocarAssento(
       'Vínculo passageiro-reserva não encontrado.'
     );
   }
-  const partCandidates = await store.listDocs<Record<string, unknown>>(
+  const partCandidates = await store.listDocsAll<Record<string, unknown>>(
     'participantes',
-    {
-      filters: [{ field: 'id_reserva', op: '==', value: rpPre.id_reserva }],
-      limitCount: 100,
-    }
+    { filters: [{ field: 'id_reserva', op: '==', value: rpPre.id_reserva }] }
   );
   const matchingPart = partCandidates.find(
     (p) => p.id_passageiro === rpPre.id_passageiro
@@ -928,23 +918,18 @@ export async function gerarManifestoAnttDetalhado(
 
   const [resPax, reservas, passageiros, sensiveis, embarques, pontos] =
     await Promise.all([
-      store.listDocs<ReservaPassageiroDoc>('reserva_passageiros', {
+      store.listDocsAll<ReservaPassageiroDoc>('reserva_passageiros', {
         filters: [{ field: 'id_excursao', op: '==', value: id_excursao }],
-        limitCount: 500,
       }),
-      store.listDocs<ReservaDoc>('reservas', {
+      store.listDocsAll<ReservaDoc>('reservas', {
         filters: [{ field: 'id_excursao', op: '==', value: id_excursao }],
-        limitCount: 500,
       }),
       store.listDocs<Record<string, unknown>>('passageiros', { limitCount: 500 }),
       canFullDoc
-        ? store.listDocs<Record<string, unknown>>('passageiros_sensivel', {
-            limitCount: 500,
-          })
+        ? store.listDocsAll<Record<string, unknown>>('passageiros_sensivel')
         : Promise.resolve([]),
-      store.listDocs<Record<string, unknown>>('embarques', {
+      store.listDocsAll<Record<string, unknown>>('embarques', {
         filters: [{ field: 'id_excursao', op: '==', value: id_excursao }],
-        limitCount: 100,
       }),
       store.listDocs<Record<string, unknown>>('pontos_embarque', { limitCount: 300 }),
     ]);
@@ -1221,11 +1206,10 @@ export async function listarListaEspera(
 ): Promise<Array<Record<string, unknown>>> {
   await requireAuthenticatedActor(store, 'reservas:ler');
   const [itens, clientes] = await Promise.all([
-    store.listDocs<ListaEsperaDoc>('lista_espera', {
+    store.listDocsAll<ListaEsperaDoc>('lista_espera', {
       ...(id_excursao
         ? { filters: [{ field: 'id_excursao', op: '==', value: id_excursao }] }
         : {}),
-      limitCount: 300,
     }),
     store.listDocs<Record<string, unknown>>('clientes', { limitCount: 500 }),
   ]);
@@ -1247,9 +1231,8 @@ export async function adicionarListaEspera(
   payload: AdicionarListaEsperaPayload
 ): Promise<Record<string, unknown>> {
   const { actor } = await requireAuthenticatedActor(store, 'reservas:escrever');
-  const existing = await store.listDocs<ListaEsperaDoc>('lista_espera', {
+  const existing = await store.listDocsAll<ListaEsperaDoc>('lista_espera', {
     filters: [{ field: 'id_excursao', op: '==', value: payload.id_excursao }],
-    limitCount: 200,
   });
   const id = generateId('esp');
   const ts = store.serverTimestampValue();
