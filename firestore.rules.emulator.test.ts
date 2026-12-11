@@ -197,19 +197,6 @@ async function run() {
       updatedAt: serverTimestamp(),
     }));
 
-    await assertFails(setDoc(doc(inactiveDb, 'excursoes', 'exc_inactive_denied'), {
-      id: 'exc_inactive_denied',
-      codigo_excursao: 'EXC-9003',
-      titulo: 'Usuário inativo',
-      destino: 'Aparecida',
-      data_saida: '2027-02-12',
-      capacidade_legal_passageiros: 10,
-      preco_venda_padrao_centavos: 5000,
-      status: 'ABERTA',
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    }));
-
     // Acesso unificado também permite administrar usuários autorizados.
     await assertSucceeds(setDoc(doc(activeDb, 'usuarios', 'usr_novo'), {
       id: 'usr_novo',
@@ -248,6 +235,18 @@ async function run() {
       email_verified: true,
     }).firestore();
     await assertFails(getDoc(doc(inactiveDb, 'clientes', 'cliente_existente')));
+    await assertFails(setDoc(doc(inactiveDb, 'excursoes', 'exc_inactive_denied'), {
+      id: 'exc_inactive_denied',
+      codigo_excursao: 'EXC-9003',
+      titulo: 'Usuário inativo',
+      destino: 'Aparecida',
+      data_saida: '2027-02-12',
+      capacidade_legal_passageiros: 10,
+      preco_venda_padrao_centavos: 5000,
+      status: 'ABERTA',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    }));
 
     const unverifiedDb = env.authenticatedContext('uid-unverified', {
       email: 'nao-verificado@example.com',
