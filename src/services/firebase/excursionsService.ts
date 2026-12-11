@@ -1012,9 +1012,8 @@ export async function criarExcursao(
     }
   }
 
-  const allExcursoes = await store.listDocs<ExcursaoDoc>('excursoes', {
+  const allExcursoes = await store.listDocsAll<ExcursaoDoc>('excursoes', {
     filters: [{ field: 'id_veiculo', op: '==', value: payload.id_veiculo }],
-    limitCount: 200,
   });
 
   for (const other of allExcursoes) {
@@ -1311,9 +1310,8 @@ export async function atualizarExcursao(
   }
   let vehicleConflicts: ExcursaoDoc[] = [];
   if (targetVeiculoId) {
-    vehicleConflicts = await store.listDocs<ExcursaoDoc>('excursoes', {
+    vehicleConflicts = await store.listDocsAll<ExcursaoDoc>('excursoes', {
       filters: [{ field: 'id_veiculo', op: '==', value: targetVeiculoId }],
-      limitCount: 200,
     });
     for (const other of vehicleConflicts) {
       if (other.id === existing.id) continue;
