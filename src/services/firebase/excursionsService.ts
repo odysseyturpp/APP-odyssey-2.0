@@ -452,10 +452,9 @@ export async function buildPainelFinanceiroExcursaoData(
     .filter((c) => etapaEfetiva(c) === 'INCORRIDO')
     .reduce((s, c) => s + Number(c.valor_realizado_centavos ?? c.valor_centavos ?? 0), 0);
   const custosEmProjecaoCent = custosEtapaPrevistosCent + custosEtapaContratadosCent + custosEtapaIncorridosCent;
-  const custosRealizadosSemDespesaCent = custosSemDespesaVinculada.reduce(
-    (sum, c) => sum + Number(c.valor_realizado_centavos || 0),
-    0
-  );
+  const custosRealizadosSemDespesaCent = custosSemDespesaVinculada
+    .filter((c) => etapaEfetiva(c) === 'INCORRIDO')
+    .reduce((sum, c) => sum + Number(c.valor_realizado_centavos ?? custoPlanejadoNoCenario(c)), 0);
   const custosRealizadosCent = despIncorridasCent + custosRealizadosSemDespesaCent;
   const despPagasCent = activeDespesas.reduce(
     (sum, d) => sum + Number(d.valor_pago_centavos || 0),
