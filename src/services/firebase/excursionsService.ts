@@ -1460,6 +1460,12 @@ export async function atualizarExcursao(
     payload.data_retorno || existing.data_retorno || nextSaida,
     24
   );
+  if (!isIsoDate(nextSaida) || !isIsoDate(nextRetorno)) {
+    throw new OdysseyServiceError(
+      'VALIDACAO_DATA',
+      'Informe datas válidas no formato AAAA-MM-DD.'
+    );
+  }
   if (nextRetorno < nextSaida) {
     throw new OdysseyServiceError(
       'VALIDACAO_DATA',
