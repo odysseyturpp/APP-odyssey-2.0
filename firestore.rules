@@ -391,7 +391,7 @@ service cloud.firestore {
           'capacidade_legal_passageiros', 'qtd_assentos_fisicos_passageiros',
           'qtd_assentos_tripulacao_cabine', 'qtd_andares', 'layout_mapa_json', 'possui_ar_condicionado',
           'possui_sanitario', 'possui_wifi', 'placa', 'observacoes', 'status',
-          'createdAt', 'updatedAt'
+          'agenda_revision', 'createdAt', 'updatedAt'
         ]) &&
         isValidId(data.id) &&
         isOptStr(data, 'id_fornecedor', 128) &&
@@ -408,6 +408,7 @@ service cloud.firestore {
         isOptBool(data, 'possui_wifi') &&
         isOptStr(data, 'placa', 20) &&
         isOptStr(data, 'observacoes', 1000) &&
+        isOptIntNonNeg(data, 'agenda_revision') &&
         data.status in ['ATIVO', 'MANUTENCAO', 'EM_MANUTENCAO', 'INATIVO'] &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
@@ -1501,7 +1502,7 @@ service cloud.firestore {
           incoming().diff(existing()).affectedKeys().hasOnly([
             'razao_social_ou_nome', 'nome_fantasia', 'tipo_pessoa',
             'documento_mascarado', 'categoria', 'telefone_principal', 'email',
-            'cidade_uf', 'observacoes', 'status', 'updatedAt'
+            'cidade_uf', 'observacoes', 'status', 'agenda_revision', 'updatedAt'
           ])
         );
 
