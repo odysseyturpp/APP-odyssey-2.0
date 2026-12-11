@@ -218,19 +218,14 @@ async function runTests(): Promise<void> {
     assertEqual(relogin.usuario?.id, me1.usuario?.id, 'Re-login resolve o mesmo usuário master');
     assertEqual(relogin.usuario?.perfil, 'ADMINISTRADOR', 'Re-login mantém acesso completo');
 
-    // 7. Qualquer usuário ativo administra contas; o backend normaliza o perfil único
-    const adminUser = await client.salvarUsuario({
-      username: 'admin_secundario',
-      nome_completo: 'Admin Secundário',
-      email: 'admin2@odysseytur.com.br',
-      perfil: 'ADMINISTRADOR',
-      status: 'ATIVO',
-    });
+    // 7. Só a conta proprietária administra a lista de sócios.
+    // Os sócios ativos mantêm acesso integral aos módulos, mas não podem
+    // promover a própria conta nem cadastrar terceiros.
     const opUser = await client.salvarUsuario({
       username: 'op_padrao',
-      nome_completo: 'Operador Padrão',
+      nome_completo: 'Sócio Operacional',
       email: 'op2@odysseytur.com.br',
-      perfil: 'OPERACIONAL',
+      perfil: 'SOCIO',
       status: 'ATIVO',
     });
 
@@ -240,31 +235,17 @@ async function runTests(): Promise<void> {
       emailVerified: true,
     });
     await client.getMe();
-    const normalizedOp = await client.salvarUsuario({
-      id: opUser.id,
-      username: opUser.username,
-      nome_completo: opUser.nome_completo,
-      email: opUser.email,
-      perfil: 'PROPRIETARIO_MASTER',
-      status: 'ATIVO',
-    });
-    assertEqual(normalizedOp.perfil, 'ADMINISTRADOR', 'Perfil solicitado é normalizado para acesso completo');
-
-    store.setAuthContext({
-      uid: 'uid-admin-sec',
-      email: 'admin2@odysseytur.com.br',
-      emailVerified: true,
-    });
-    await client.getMe();
-    const normalizedAdmin = await client.salvarUsuario({
-      id: adminUser.id,
-      username: adminUser.username,
-      nome_completo: adminUser.nome_completo,
-      email: adminUser.email,
-      perfil: 'PROPRIETARIO_MASTER',
-      status: 'ATIVO',
-    });
-    assertEqual(normalizedAdmin.perfil, 'ADMINISTRADOR', 'Todos os usuários mantêm o perfil único');
+    await assertRejects(
+      () => client.salvarUsuario({
+        id: opUser.id,
+        username: opUser.username,
+        nome_completo: opUser.nome_completo,
+        email: opUser.email,
+        perfil: 'PROPRIETARIO_MASTER',
+        status: 'ATIVO',
+      }),
+      'Sócio não pode conceder acesso nem se promover a proprietário'
+    );
   });
 
   await test('Atualizações parciais sem sobrescrever createdAt e fluxo OPERACIONAL criar/cancelar reserva', async () => {
