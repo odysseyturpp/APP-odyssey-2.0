@@ -1,3 +1,4 @@
+import { calculateExcursionEconomics } from '../../lib/odyssey/excursionEconomics';
 import {
   calcPercentCentavos,
   fromCentavos,
@@ -380,22 +381,28 @@ export async function buildPainelFinanceiroExcursaoData(
   reservas: ReservaDoc[]
 ): Promise<PainelFinanceiroExcursaoResponse> {
   const activeCustos = custos.filter((c) => c.status !== 'CANCELADO' && c.status !== 'INATIVO');
-  let custoFixoPrevCent = 0;
-  let custoVarUnitCent = 0;
-  for (const c of activeCustos) {
-    if (c.tipo_custo === 'FIXO') {
-      custoFixoPrevCent += Number(c.valor_centavos || 0);
-    } else {
-      custoVarUnitCent += Number(
-        c.valor_unitario_previsto_centavos ?? c.valor_centavos ?? 0
-      );
-    }
-  }
-
-  const basePlanejada = Math.max(1, Number(exc.qtd_base_planejada ?? exc.capacidade_legal_passageiros ?? 1));
+  const basePlanejada = Math.max(1, Number(exc.qtd_base_planejada ?? exc.qtd_minima_viabilidade ?? 1));
   const paxOcup = ocupacao.passageiros_totais_ativos;
-  const orcMetaCent = custoFixoPrevCent + custoVarUnitCent * basePlanejada;
-  const orcOcupCent = custoFixoPrevCent + custoVarUnitCent * paxOcup;
+  const economicsCosts = activeCustos.map((c) => ({
+    tipo_custo: c.tipo_custo === 'FIXO' ? 'FIXO' as const : 'VARIAVEL_PASSAGEIRO' as const,
+    categoria: c.categoria,
+    grupo_categoria: c.grupo_categoria,
+    status: c.status,
+    valor_centavos: c.valor_centavos,
+    valor_unitario_previsto_centavos: c.valor_unitario_previsto_centavos,
+    combustivel_incluso: c.combustivel_incluso,
+  }));
+  const economics = calculateExcursionEconomics({
+    custos: economicsCosts,
+    passageiros_base: basePlanejada,
+    passageiros_cenario: paxOcup,
+    capacidade: Math.max(1, Number(exc.capacidade_legal_passageiros || 1)),
+    preco_passageiro_centavos: Number(exc.preco_venda_padrao_centavos || 0),
+  });
+  const custoFixoPrevCent = economics.custo_fixo_centavos;
+  const custoVarUnitCent = economics.custo_variavel_unitario_centavos;
+  const orcMetaCent = economics.custo_total_base_centavos;
+  const orcOcupCent = economics.custo_total_cenario_centavos;
 
   const activeDespesas = despesas.filter((d) => d.status_pagamento !== 'CANCELADA');
   const despIncorridasCent = activeDespesas.reduce(
@@ -428,12 +435,8 @@ export async function buildPainelFinanceiroExcursaoData(
   const custoPorPaxCent =
     paxOcup > 0 ? Math.round(custoFinalProjCent / paxOcup) : 0;
 
-  const margemContribUnitCent =
-    Number(exc.preco_venda_padrao_centavos || 0) - custoVarUnitCent;
-  const pontoEquilibrioQtd: number | 'INVIAVEL' =
-    margemContribUnitCent > 0
-      ? Math.ceil(custoFixoPrevCent / margemContribUnitCent)
-      : 'INVIAVEL';
+  const margemContribUnitCent = economics.margem_contribuicao_unitaria_centavos;
+  const pontoEquilibrioQtd = economics.ponto_equilibrio_passageiros;
 
   const resConfirmadas = reservas.filter((r) =>
     ['CONFIRMADA', 'CONCLUIDA'].includes(r.status_reserva)
@@ -1663,13 +1666,24 @@ export async function criarSimulacaoOcupacao(
     }
   }
 
-  const receitaEstCent = pax * precoCent;
-  const custoEstCent = fixoCent + pax * varUnitCent;
-  const lucroEstCent = receitaEstCent - custoEstCent;
-  const margemUnitCent = precoCent - varUnitCent;
-  const pontoEquilibrio =
-    margemUnitCent > 0 ? Math.ceil(fixoCent / margemUnitCent) : 0;
   const cap = Math.max(1, exc.capacidade_legal_passageiros);
+  const simulationEconomics = calculateExcursionEconomics({
+    custos: [
+      { tipo_custo: 'FIXO', valor_centavos: fixoCent },
+      { tipo_custo: 'VARIAVEL_PASSAGEIRO', valor_unitario_previsto_centavos: varUnitCent },
+    ],
+    passageiros_base: Math.max(1, Number(exc.qtd_base_planejada ?? exc.qtd_minima_viabilidade ?? 1)),
+    passageiros_cenario: pax,
+    capacidade: cap,
+    preco_passageiro_centavos: precoCent,
+  });
+  const receitaEstCent = simulationEconomics.receita_cenario_centavos;
+  const custoEstCent = simulationEconomics.custo_total_cenario_centavos;
+  const lucroEstCent = simulationEconomics.resultado_cenario_centavos;
+  const pontoEquilibrio =
+    simulationEconomics.ponto_equilibrio_passageiros === 'INVIAVEL'
+      ? 0
+      : simulationEconomics.ponto_equilibrio_passageiros;
   const taxaOcup = roundPercent((pax / cap) * 100, 1);
 
   const id = generateId('sim');
