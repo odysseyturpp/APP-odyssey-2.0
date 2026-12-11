@@ -1011,28 +1011,13 @@ export async function criarExcursao(
   }
 
   let idempotente = false;
-  await store.runTransaction(async (tx) => {
-    if (chaveIdempotencia) {
-      const duplicate = await tx.getDoc<ExcursaoDoc>('excursoes', excId);
-      if (duplicate) {
-        idempotente = true;
-        return;
-      }
-    }
-    const veiculo = await tx.getDoc<VeiculoRegistro>('veiculos', payload.id_veiculo);
-    if (!veiculo) {
+  let transacaoConcluida = false;
+  for (let tentativaAgenda = 0; tentativaAgenda < 4 && !transacaoConcluida; tentativaAgenda++) {
+    const veiculoAgenda = await store.getDoc<VeiculoRegistro>('veiculos', payload.id_veiculo);
+    if (!veiculoAgenda) {
       throw new OdysseyServiceError('NAO_ENCONTRADO', 'Veículo não encontrado.');
     }
-    if (veiculo.status !== 'ATIVO') {
-      throw new OdysseyServiceError(
-        'VEICULO_INDISPONIVEL',
-        `O veículo ${veiculo.nome_identificacao} está com status ${veiculo.status}.`
-      );
-    }
-
-    // A leitura da agenda ocorre dentro da transação. A atualização do documento
-    // do veículo abaixo serializa criações concorrentes para o mesmo veículo.
-    const excursoesDoVeiculo = await tx.listDocs<ExcursaoDoc>('excursoes', {
+    const excursoesDoVeiculo = await store.listDocs<ExcursaoDoc>('excursoes', {
       filters: [{ field: 'id_veiculo', op: '==', value: payload.id_veiculo }],
       limitCount: 1000,
     });
@@ -1057,6 +1042,35 @@ export async function criarExcursao(
           `O veículo já está alocado na excursão ${other.codigo_excursao} (${other.titulo}) no mesmo período.`
         );
       }
+    }
+
+    try {
+      await store.runTransaction(async (tx) => {
+    if (chaveIdempotencia) {
+      const duplicate = await tx.getDoc<ExcursaoDoc>('excursoes', excId);
+      if (duplicate) {
+        idempotente = true;
+        return;
+      }
+    }
+    const veiculo = await tx.getDoc<VeiculoRegistro>('veiculos', payload.id_veiculo);
+    if (!veiculo) {
+      throw new OdysseyServiceError('NAO_ENCONTRADO', 'Veículo não encontrado.');
+    }
+    if (veiculo.status !== 'ATIVO') {
+      throw new OdysseyServiceError(
+        'VEICULO_INDISPONIVEL',
+        `O veículo ${veiculo.nome_identificacao} está com status ${veiculo.status}.`
+      );
+    }
+
+    // Se o veículo mudou desde a leitura da agenda, aborta e repete a consulta.
+    // A gravação de updatedAt abaixo serializa criações concorrentes no mesmo veículo.
+    if (veiculo.updatedAt !== veiculoAgenda.updatedAt) {
+      throw new OdysseyServiceError(
+        'AGENDA_VEICULO_ALTERADA',
+        'A agenda do veículo foi alterada durante o cadastro; a validação será refeita.'
+      );
     }
 
     const capLegal = Math.trunc(Number(
@@ -1241,8 +1255,8 @@ export async function criarExcursao(
       motivo: `${codigo} - ${titulo}`,
       dados_depois: excDoc,
     });
-  }).catch((error: unknown) => {
-    if (error instanceof OdysseyServiceError) throw error;
+      }).catch((error: unknown) => {
+        if (error instanceof OdysseyServiceError) throw error;
     const firebaseCode = String(
       (error as { code?: unknown } | null)?.code || 'unknown'
     );
@@ -1264,12 +1278,31 @@ export async function criarExcursao(
         { firebaseCode, operation: 'CRIAR_EXCURSAO' }
       );
     }
+        throw new OdysseyServiceError(
+          'FIRESTORE_TRANSACTION_FAILED',
+          'Não foi possível concluir a gravação da excursão. Nenhum registro desta transação foi confirmado.',
+          { firebaseCode, operation: 'CRIAR_EXCURSAO' }
+        );
+      });
+      transacaoConcluida = true;
+    } catch (error) {
+      if (
+        error instanceof OdysseyServiceError &&
+        error.code === 'AGENDA_VEICULO_ALTERADA' &&
+        tentativaAgenda < 3
+      ) {
+        continue;
+      }
+      throw error;
+    }
+  }
+
+  if (!transacaoConcluida) {
     throw new OdysseyServiceError(
-      'FIRESTORE_TRANSACTION_FAILED',
-      'Não foi possível concluir a gravação da excursão. Nenhum registro desta transação foi confirmado.',
-      { firebaseCode, operation: 'CRIAR_EXCURSAO' }
+      'CONFLITO_CONCORRENCIA',
+      'Não foi possível confirmar a agenda do veículo após várias tentativas. Atualize a tela e tente novamente.'
     );
-  });
+  }
 
   if (idempotente) {
     const det = await detalharExcursao(store, excId);
