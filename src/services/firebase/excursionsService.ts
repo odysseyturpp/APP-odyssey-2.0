@@ -1103,6 +1103,20 @@ export async function criarExcursao(
         'Capacidade legal, meta mínima e base planejada devem respeitar simultaneamente a capacidade legal e os assentos físicos do veículo.'
       );
     }
+    const quantidadeAuxiliar =
+      (payload.embarques?.filter((item) => !item.excluir && cleanText(item.id_ponto_embarque, 128)).length || 0) +
+      (payload.roteiro?.filter((item) => !item.excluir).length || 0) +
+      (payload.servicos?.filter((item) => !item.excluir).length || 0);
+    const quantidadeAuditoriasAuxiliares =
+      Number((payload.embarques || []).some((item) => !item.excluir)) +
+      Number((payload.roteiro || []).some((item) => !item.excluir)) +
+      Number((payload.servicos || []).some((item) => !item.excluir));
+    if (4 + qtdFisicos + quantidadeAuxiliar + quantidadeAuditoriasAuxiliares > 500) {
+      throw new OdysseyServiceError(
+        'LIMITE_DOCUMENTOS',
+        'A criação da excursão excede o limite seguro de gravações do Firestore.'
+      );
+    }
     const { dias, noites } = calcularDiasNoites(dataSaida, dataRetorno);
 
     const codigo =
