@@ -146,6 +146,15 @@ interface LancamentoDoc {
   updatedAt?: string;
 }
 
+function deterministicOperationId(prefix: string, key: string): string {
+  let hash = 14695981039346656037n;
+  for (const byte of new TextEncoder().encode(key)) {
+    hash ^= BigInt(byte);
+    hash = BigInt.asUintN(64, hash * 1099511628211n);
+  }
+  return `${prefix}_${hash.toString(16)}`;
+}
+
 function deriveParcelaStatus(
   valorParcelaCent: number,
   valorPagoCent: number,
@@ -378,10 +387,30 @@ export async function registrarPagamento(
     }),
   ]);
 
-  const pagId = generateId('pag');
+  const pagId = payload.chave_idempotencia
+    ? deterministicOperationId('pag', payload.chave_idempotencia)
+    : generateId('pag');
   const statusPg = payload.status || 'CONFIRMADO';
+  let duplicatePayment: PagamentoDoc | null = null;
 
   await store.runTransaction(async (tx) => {
+    // O ID determinístico é lido dentro da transação: duas requisições
+    // concorrentes com a mesma chave não conseguem aplicar o pagamento duas vezes.
+    const previousPayment = await tx.getDoc<PagamentoDoc>('pagamentos', pagId);
+    if (previousPayment) {
+      if (
+        previousPayment.id_origem !== payload.id_reserva ||
+        previousPayment.valor_centavos !== valorBrutoCent ||
+        previousPayment.taxa_operadora_centavos !== taxaCent
+      ) {
+        throw new OdysseyServiceError(
+          'CHAVE_IDEMPOTENCIA_REUTILIZADA',
+          'A chave de idempotência já foi utilizada com dados diferentes.'
+        );
+      }
+      duplicatePayment = previousPayment;
+      return;
+    }
     const res = await tx.getDoc<ReservaDoc>('reservas', payload.id_reserva);
     if (!res) {
       throw new OdysseyServiceError('NAO_ENCONTRADO', 'Reserva não encontrada.');
@@ -613,8 +642,11 @@ export async function registrarPagamento(
     });
   });
 
+  if (duplicatePayment) {
+    return { idempotente: true, pagamento: duplicatePayment };
+  }
   const saved = await store.getDoc<PagamentoDoc>('pagamentos', pagId);
-  return { idempotent: false, pagamento: saved };
+  return { idempotente: false, pagamento: saved };
 }
 
 export async function confirmarPagamentoPendente(
@@ -1230,8 +1262,25 @@ export async function pagarDespesa(
     }
   }
 
-  const pagDespId = generateId('pgd');
+  const pagDespId = payload.chave_idempotencia
+    ? deterministicOperationId('pgd', payload.chave_idempotencia)
+    : generateId('pgd');
+  let duplicateExpensePayment: Record<string, unknown> | null = null;
   await store.runTransaction(async (tx) => {
+    const previousPayment = await tx.getDoc<Record<string, unknown>>('pagamentos_despesas', pagDespId);
+    if (previousPayment) {
+      if (
+        previousPayment.id_despesa !== payload.id_despesa ||
+        previousPayment.valor_centavos !== valorCent
+      ) {
+        throw new OdysseyServiceError(
+          'CHAVE_IDEMPOTENCIA_REUTILIZADA',
+          'A chave de idempotência já foi utilizada com dados diferentes.'
+        );
+      }
+      duplicateExpensePayment = previousPayment;
+      return;
+    }
     const desp = await tx.getDoc<DespesaDoc>('despesas', payload.id_despesa);
     if (!desp) {
       throw new OdysseyServiceError('NAO_ENCONTRADO', 'Despesa não encontrada.');
@@ -1295,7 +1344,10 @@ export async function pagarDespesa(
     });
   });
 
-  return { pagamento_despesa: await store.getDoc('pagamentos_despesas', pagDespId) };
+  if (duplicateExpensePayment) {
+    return { idempotente: true, pagamento_despesa: duplicateExpensePayment };
+  }
+  return { idempotente: false, pagamento_despesa: await store.getDoc('pagamentos_despesas', pagDespId) };
 }
 
 export async function listarLancamentosFinanceiros(
