@@ -1472,6 +1472,16 @@ export async function atualizarExcursao(
       'A data de retorno não pode ser anterior à data de saída.'
     );
   }
+  const nextDataLimiteQuitacao = cleanText(
+    payload.data_limite_quitacao ?? existing.data_limite_quitacao,
+    24
+  );
+  if (nextDataLimiteQuitacao && !isIsoDate(nextDataLimiteQuitacao)) {
+    throw new OdysseyServiceError(
+      'VALIDACAO_DATA',
+      'A data limite de quitação é inválida.'
+    );
+  }
 
   const targetVeiculoId = cleanText(
     payload.id_veiculo || existing.id_veiculo,
@@ -1597,10 +1607,7 @@ export async function atualizarExcursao(
         : existing.preco_venda_padrao_centavos,
     sinal_minimo_percentual:
       payload.sinal_minimo_percentual ?? existing.sinal_minimo_percentual ?? 30,
-    data_limite_quitacao: cleanText(
-      payload.data_limite_quitacao ?? existing.data_limite_quitacao,
-      24
-    ),
+    data_limite_quitacao: nextDataLimiteQuitacao,
     status: payload.status || existing.status,
     updatedAt: store.serverTimestampValue(),
   };
