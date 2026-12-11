@@ -1009,10 +1009,12 @@ async function runTests(): Promise<void> {
       valor_devolucao_pendente_centavos: number;
       status_financeiro: string;
     };
-    assertEqual(reservaCanceladaDoc.valor_pago_centavos, 75, 'Cancelamento preserva o valor líquido já pago');
+    assertEqual(reservaCanceladaDoc.valor_pago_centavos, 7500, 'Cancelamento preserva o valor líquido já pago');
     assertEqual(reservaCanceladaDoc.saldo_pendente_centavos, 0, 'Multa já está coberta pelo valor recebido');
-    assertEqual(reservaCanceladaDoc.valor_devolucao_pendente_centavos, 25, 'Diferença acima da multa vira devolução pendente');
+    assertEqual(reservaCanceladaDoc.valor_devolucao_pendente_centavos, 2500, 'Diferença acima da multa vira devolução pendente');
     assertEqual(reservaCanceladaDoc.status_financeiro, 'DEVOLUCAO_PENDENTE', 'Reserva sinaliza devolução pendente');
+    const parcelasCanceladas = await store.listDocsAll<{ status_parcela: string }>('parcelas', { filters: [{ field: 'id_origem', op: '==', value: winner.reserva.id }] });
+    assertEqual(parcelasCanceladas.every((parcela) => parcela.status_parcela === 'CANCELADA'), true, 'Parcelas antigas são encerradas junto da reserva');
 
     await client.estornarPagamento({
       id_pagamento: pagId,
@@ -1028,7 +1030,7 @@ async function runTests(): Promise<void> {
       valor_devolucao_pendente_centavos: number;
       status_financeiro: string;
     };
-    assertEqual(reservaAposDevolucaoDoc.valor_pago_centavos, 50, 'Devolução preserva somente o valor da multa');
+    assertEqual(reservaAposDevolucaoDoc.valor_pago_centavos, 5000, 'Devolução preserva somente o valor da multa');
     assertEqual(reservaAposDevolucaoDoc.valor_devolucao_pendente_centavos, 0, 'Devolução pendente é liquidada');
     assertEqual(reservaAposDevolucaoDoc.status_financeiro, 'QUITADA', 'Multa retida fica financeiramente quitada');
     await expectErrorCode(
