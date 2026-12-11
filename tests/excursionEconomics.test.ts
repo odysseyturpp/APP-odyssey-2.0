@@ -38,10 +38,23 @@ assertEqual(base.receita_cenario_centavos, 1350000, 'Receita no cenario');
 assertEqual(base.resultado_cenario_centavos, 650000, 'Resultado no cenario');
 assertEqual(base.ponto_equilibrio_passageiros, 12, 'Ponto de equilibrio');
 
+const quantityFactor = calculateExcursionEconomics({
+  custos: [{
+    tipo_custo: 'VARIAVEL_PASSAGEIRO',
+    valor_unitario_previsto_centavos: 1200,
+    fator_quantidade: 2.5,
+  }],
+  passageiros_base: 10,
+  passageiros_cenario: 10,
+  capacidade: 20,
+  preco_passageiro_centavos: 10000,
+});
+assertEqual(quantityFactor.custo_variavel_unitario_centavos, 3000, 'Aplica fator de quantidade ao custo por passageiro');
+
 const fuel = calculateExcursionEconomics({
   custos: [
     { tipo_custo: 'FIXO', grupo_categoria: 'TRANSPORTE', combustivel_incluso: true, valor_centavos: 250000 },
-    { tipo_custo: 'FIXO', categoria: 'COMBUSTIVEL', valor_centavos: 80000 },
+    { tipo_custo: 'FIXO', categoria: 'COMBUSTÍVEL', valor_centavos: 80000 },
   ],
   passageiros_base: 20,
   passageiros_cenario: 20,
