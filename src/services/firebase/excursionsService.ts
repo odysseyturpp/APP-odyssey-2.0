@@ -991,11 +991,34 @@ export async function criarExcursao(
       );
     }
 
-    const capLegal = Math.min(
-      Math.max(1, Math.trunc(Number(payload.capacidade_legal_passageiros ?? veiculo.capacidade_legal_passageiros))),
-      200
+    const capLegal = Number(
+      payload.capacidade_legal_passageiros ?? veiculo.capacidade_legal_passageiros
     );
-    const qtdFisicos = Math.max(1, Math.trunc(Number(veiculo.qtd_assentos_fisicos_passageiros || capLegal)));
+    const qtdBasePlanejada = Number(payload.qtd_base_planejada ?? capLegal);
+    const qtdMinimaViabilidade = Number(
+      payload.qtd_minima_viabilidade ?? payload.qtd_base_planejada ?? capLegal
+    );
+    const qtdFisicos = Number(
+      veiculo.qtd_assentos_fisicos_passageiros || capLegal
+    );
+    if (
+      !Number.isSafeInteger(capLegal) ||
+      capLegal < 1 ||
+      capLegal > 200 ||
+      !Number.isSafeInteger(qtdFisicos) ||
+      qtdFisicos < 1 ||
+      !Number.isSafeInteger(qtdBasePlanejada) ||
+      qtdBasePlanejada < 1 ||
+      qtdBasePlanejada > capLegal ||
+      !Number.isSafeInteger(qtdMinimaViabilidade) ||
+      qtdMinimaViabilidade < 1 ||
+      qtdMinimaViabilidade > capLegal
+    ) {
+      throw new OdysseyServiceError(
+        'VALIDACAO_CAPACIDADE',
+        'Capacidade, base planejada e meta mínima devem ser inteiros entre 1 e a capacidade legal do veículo.'
+      );
+    }
     const { dias, noites } = calcularDiasNoites(dataSaida, dataRetorno);
 
     const codigo =
@@ -1032,11 +1055,8 @@ export async function criarExcursao(
       qtd_assentos_fisicos_passageiros: qtdFisicos,
       qtd_assentos_bloqueados: 0,
       assentos_reservados_count: 0,
-      qtd_minima_viabilidade: Math.max(
-        1,
-        Math.trunc(Number(payload.qtd_minima_viabilidade ?? payload.qtd_base_planejada ?? capLegal))
-      ),
-      qtd_base_planejada: Math.max(1, Math.trunc(Number(payload.qtd_base_planejada || capLegal))),
+      qtd_minima_viabilidade: qtdMinimaViabilidade,
+      qtd_base_planejada: qtdBasePlanejada,
       cidades_roteiro: sanitizeCidadesRoteiro(payload.cidades_roteiro),
       preco_venda_padrao_centavos: precoCentavos,
       sinal_minimo_percentual: Number(payload.sinal_minimo_percentual ?? 30),
