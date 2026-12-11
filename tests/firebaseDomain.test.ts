@@ -14,7 +14,7 @@ import {
   buildExcursionWhatsAppMessage,
   buildWhatsAppShareUrl,
 } from '../src/lib/odyssey/whatsappMessage';
-import { InMemoryFirestoreStore } from '../src/services/firebase/storeAdapter';
+import { InMemoryFirestoreStore, type OdysseyStoreTransaction } from '../src/services/firebase/storeAdapter';
 import {
   OdysseyClient,
   OdysseyServiceError,
@@ -534,6 +534,63 @@ async function runTests(): Promise<void> {
       1,
       'Validações de capacidade, meta e campos obrigatórios não deixam registros parciais'
     );
+  });
+
+  await test('Falha injetada na auditoria reverte toda a criação da excursão', async () => {
+    let failAudit = false;
+    class FailingAuditStore extends InMemoryFirestoreStore {
+      override runTransaction<T>(
+        fn: (tx: OdysseyStoreTransaction) => Promise<T>
+      ): Promise<T> {
+        return super.runTransaction((tx) => fn({
+          ...tx,
+          setDoc: async (collectionName, id, data) => {
+            if (failAudit && collectionName === 'auditoria') {
+              throw new Error('Falha de auditoria injetada para teste.');
+            }
+            await tx.setDoc(collectionName, id, data);
+          },
+        }));
+      }
+    }
+
+    const store = new FailingAuditStore({
+      uid: 'uid-master-exc-failure',
+      email: 'odysseyturpp@gmail.com',
+      emailVerified: true,
+    });
+    const client = new OdysseyClient(store);
+    await client.getMe();
+    const veiculo = await client.salvarVeiculo({
+      nome_identificacao: 'Veículo falha transacional',
+      tipo_transporte: 'MICRO_ONIBUS',
+      capacidade_legal_passageiros: 8,
+      qtd_assentos_fisicos_passageiros: 8,
+    });
+
+    failAudit = true;
+    await expectErrorCode(
+      () => client.criarExcursao({
+        chave_idempotencia: 'falha-auditoria-atomicidade',
+        titulo: 'Excursão com falha simulada',
+        destino: 'Aparecida',
+        data_saida: '2027-03-10',
+        data_retorno: '2027-03-10',
+        id_veiculo: veiculo.id,
+        capacidade_legal_passageiros: 8,
+        qtd_base_planejada: 6,
+        preco_venda_padrao: 300,
+        status: 'ABERTA',
+      }),
+      'FIRESTORE_TRANSACTION_FAILED',
+      'Falha no registro de auditoria é propagada'
+    );
+    failAudit = false;
+
+    assertEqual((await store.listDocs('excursoes')).length, 0, 'Nenhuma excursão parcial permanece');
+    assertEqual((await store.listDocs('assentos')).length, 0, 'Nenhum assento parcial permanece');
+    assertEqual((await store.listDocs('_meta_contadores')).length, 0, 'Contador não é consumido em transação revertida');
+    assertEqual((await store.listDocs('auditoria')).length, 0, 'Auditoria parcial não permanece');
   });
 
   await test('Conflito de veículo em excursões, geração de assentos e concorrência transacional de reserva', async () => {
