@@ -564,6 +564,24 @@ async function runTests(): Promise<void> {
       'TROCA_VEICULO_NAO_SUPORTADA',
       'Impede trocar veículo sem reconstruir o mapa de assentos'
     );
+    await expectErrorCode(
+      () => client.atualizarExcursao({
+        id_excursao: exc1Id,
+        data_saida: '2026-02-30',
+        data_retorno: '2026-03-01',
+      }),
+      'VALIDACAO_DATA',
+      'Impede editar excursão com data de saída inexistente'
+    );
+    await expectErrorCode(
+      () => client.atualizarExcursao({
+        id_excursao: exc1Id,
+        data_saida: '2026-08-14',
+        data_retorno: '2026-02-30',
+      }),
+      'VALIDACAO_DATA',
+      'Impede editar excursão com data de retorno inexistente'
+    );
 
     // Conflito de veículo no mesmo período
     await expectErrorCode(
