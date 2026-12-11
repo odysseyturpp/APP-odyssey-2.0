@@ -6,7 +6,9 @@ on:
       - main
   push:
     branches:
+      - main
       - feat/acesso-unificado-usuarios
+      - 'fix/**'
 
 permissions:
   contents: read
