@@ -41,6 +41,7 @@ import type {
   SalvarCustoExcursaoPayload,
   SalvarItensExcursaoPayload,
   ServicoExcursaoRegistro,
+  StatusExcursao,
   VeiculoRegistro,
 } from '../../types/odyssey';
 
@@ -983,7 +984,7 @@ export async function criarExcursao(
   if (!Number.isFinite(Number(payload.preco_venda_padrao))) {
     throw new OdysseyServiceError('VALIDACAO_PRECO', 'Informe um preço de venda válido.');
   }
-  if (payload.status && !['ABERTA', 'PLANEJAMENTO'].includes(payload.status)) {
+  if (payload.status && !(['PLANEJAMENTO', 'ABERTA', 'LOTADA', 'CONFIRMADA', 'EM_ANDAMENTO', 'CONCLUIDA', 'CANCELADA'] as StatusExcursao[]).includes(payload.status)) {
     throw new OdysseyServiceError('VALIDACAO_STATUS', 'O status informado para a excursão é inválido.');
   }
   if (dataRetorno < dataSaida) {
