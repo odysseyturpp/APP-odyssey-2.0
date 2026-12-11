@@ -69,6 +69,9 @@ export interface ExcursaoDoc {
   qtd_assentos_fisicos_passageiros?: number;
   qtd_assentos_bloqueados?: number;
   assentos_reservados_count?: number;
+  passageiros_capacidade_legal_reservados?: number;
+  passageiros_reservados_ids?: string[];
+  revision_reservas?: number;
   qtd_minima_viabilidade?: number;
   qtd_base_planejada?: number;
   cidades_roteiro?: ExcursaoCidadeRoteiro[];
