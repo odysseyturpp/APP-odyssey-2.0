@@ -449,7 +449,7 @@ service cloud.firestore {
           'cidades_roteiro',
           'preco_venda_padrao_centavos', 'sinal_minimo_percentual', 'data_limite_quitacao',
           'local_embarque_principal', 'descricao_comercial', 'regras_cancelamento',
-          'chave_idempotencia', 'status', 'createdAt', 'updatedAt'
+          'chave_idempotencia', 'fingerprint_idempotencia', 'status', 'createdAt', 'updatedAt'
         ]) &&
         isValidId(data.id) &&
         isNonEmptyStr(data.codigo_excursao, 40) &&
@@ -486,6 +486,7 @@ service cloud.firestore {
         isOptStr(data, 'descricao_comercial', 2000) &&
         isOptStr(data, 'regras_cancelamento', 2000) &&
         isOptStr(data, 'chave_idempotencia', 160) &&
+        isOptStr(data, 'fingerprint_idempotencia', 64) &&
         data.status in ['PLANEJADA', 'PLANEJAMENTO', 'ABERTA', 'LOTADA', 'CONFIRMADA', 'EM_ANDAMENTO', 'CONCLUIDA', 'CANCELADA'] &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
