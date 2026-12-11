@@ -67,7 +67,7 @@ Ampliar testes para edição concorrente de custo, exclusão/inativação de cus
 
 ## 3. Testes já executados
 
-O CI anterior do head `814648c` passou integralmente (TypeScript, build, testes de domínio, motor econômico, interface/cliente e regras Firestore no emulador). As correções desta segunda revisão foram adicionadas depois desse head; portanto, só serão consideradas validadas após o CI do commit mais recente concluir com sucesso.
+O CI do commit `8488c85` passou integralmente: TypeScript, build, testes de domínio, motor econômico, interface/cliente, regras Firestore estáticas e emulador. Depois desse commit foram adicionados testes positivos de administração pelo proprietário e acesso integral do perfil SOCIO no emulador; a validação final deve considerar o CI do head atual da PR, não apenas o run anterior.
 
 Os testes automatizados usam o Firestore Emulator/in-memory store. Eles não substituem smoke tests em ambiente de homologação com autenticação real, perfis reais e dados controlados, nem autorizam implantação em produção.
 
