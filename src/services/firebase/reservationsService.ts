@@ -1119,10 +1119,7 @@ async function encerrarReservaComEstado(
 
     if (canFinanceParcelas) {
       for (const prc of parcelasList) {
-        if (
-          prc.status_parcela === 'PENDENTE' ||
-          prc.status_parcela === 'ATRASADA'
-        ) {
+        if (prc.status_parcela !== 'CANCELADA') {
           await tx.updateDoc('parcelas', String(prc.id), {
             status_parcela: 'CANCELADA',
             updatedAt: ts,
