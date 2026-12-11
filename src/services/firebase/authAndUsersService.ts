@@ -1011,7 +1011,10 @@ export async function salvarUsuario(
 
   const customJson = '{}';
   const effectivePerms: PermissaoSistema[] = ['*'];
-  const perfilUnico: PerfilUsuario = 'ADMINISTRADOR';
+  // O banco distingue apenas proprietário e sócio. A UI pode exibir o
+  // rótulo de acesso integral, mas perfis operacionais antigos não são autorizados.
+  const perfilUnico: PerfilUsuario =
+    email === MASTER_OWNER_EMAIL ? 'PROPRIETARIO_MASTER' : 'SOCIO';
   const ativo = payload.status ? payload.status === 'ATIVO' : target?.ativo ?? true;
   const id = target?.id || generateId('usr');
   const ts = store.serverTimestampValue();
