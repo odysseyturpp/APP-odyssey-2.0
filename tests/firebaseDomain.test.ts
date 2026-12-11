@@ -77,7 +77,7 @@ async function runTests(): Promise<void> {
     assertEqual(calcPercentCentavos(10000, 30), 3000, 'percentual exato em centavos');
   });
 
-  await test('Bootstrap técnico e acesso unificado para todos os usuários ativos', async () => {
+  await test('Bootstrap técnico e acesso integral aos sócios autorizados', async () => {
     const store = new InMemoryFirestoreStore({
       uid: 'uid-master-1',
       email: 'odysseyturpp@gmail.com',
@@ -235,7 +235,7 @@ async function runTests(): Promise<void> {
       emailVerified: true,
     });
     await client.getMe();
-    await assertRejects(
+    await expectErrorCode(
       () => client.salvarUsuario({
         id: opUser.id,
         username: opUser.username,
@@ -244,6 +244,7 @@ async function runTests(): Promise<void> {
         perfil: 'PROPRIETARIO_MASTER',
         status: 'ATIVO',
       }),
+      'ACESSO_RESTRITO',
       'Sócio não pode conceder acesso nem se promover a proprietário'
     );
   });
