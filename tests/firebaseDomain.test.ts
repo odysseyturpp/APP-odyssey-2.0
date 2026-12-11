@@ -696,6 +696,51 @@ async function runTests(): Promise<void> {
     assertEqual(painel.custo_final_projetado, 770, 'Custo final projetado considera o realizado consolidado');
     assertEqual(painel.fluxo_caixa_efetivo, 80, 'Fluxo de caixa efetivo = 200 - 120');
 
+    const simulacaoValida = await client.criarSimulacaoOcupacao({
+      id_excursao: exc1Id,
+      nome_cenario: 'Teste de validação',
+      ocupacao_simulada_qtd: 12,
+      preco_simulado_passageiro: 100,
+      custo_fixo_referencia: 500,
+      custo_variavel_unitario_referencia: 20,
+    });
+    const simulacaoSalva = (simulacaoValida as { simulacao: { receita_estimada: number; custo_estimado: number; lucro_estimado: number } }).simulacao;
+    assertEqual(simulacaoSalva.receita_estimada, 1200, 'Simulação calcula receita em reais');
+    assertEqual(simulacaoSalva.custo_estimado, 740, 'Simulação calcula custo fixo e variável');
+    assertEqual(simulacaoSalva.lucro_estimado, 460, 'Simulação calcula resultado corretamente');
+
+    await expectErrorCode(
+      () => client.criarSimulacaoOcupacao({
+        id_excursao: exc1Id,
+        nome_cenario: 'Ocupação fracionária',
+        ocupacao_simulada_qtd: 2.5,
+        preco_simulado_passageiro: 100,
+      }),
+      'VALIDACAO_SIMULACAO',
+      'Rejeita quantidade fracionária de passageiros'
+    );
+    await expectErrorCode(
+      () => client.criarSimulacaoOcupacao({
+        id_excursao: exc1Id,
+        nome_cenario: 'Preço negativo',
+        ocupacao_simulada_qtd: 2,
+        preco_simulado_passageiro: -1,
+      }),
+      'VALIDACAO_SIMULACAO',
+      'Rejeita preço negativo na simulação'
+    );
+    await expectErrorCode(
+      () => client.criarSimulacaoOcupacao({
+        id_excursao: exc1Id,
+        nome_cenario: 'Custo negativo',
+        ocupacao_simulada_qtd: 2,
+        preco_simulado_passageiro: 100,
+        custo_fixo_referencia: -1,
+      }),
+      'VALIDACAO_SIMULACAO',
+      'Rejeita custo de referência negativo'
+    );
+
     // Todos os usuários ativos acessam os dados necessários à operação da agência
     const cliMasterView = await client.listarClientes();
     assertEqual(
