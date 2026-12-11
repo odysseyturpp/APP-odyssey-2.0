@@ -933,10 +933,10 @@ function assertAdminOrMaster(_user: AuthUsuario): void {
 }
 
 function assertMasterOwner(user: AuthUsuario): void {
-  if (
-    user.perfil !== 'PROPRIETARIO_MASTER' ||
-    normalizeEmail(user.email || '') !== MASTER_OWNER_EMAIL
-  ) {
+  // docToAuthUsuario normaliza o perfil de sessão para ADMINISTRADOR;
+  // a identidade proprietária é confirmada pelo e-mail e, no Firestore,
+  // pelo UID protegido em sistema_bootstrap/master_lock.
+  if (normalizeEmail(user.email || '') !== MASTER_OWNER_EMAIL) {
     throw new OdysseyServiceError(
       'ACESSO_RESTRITO',
       'Somente a conta proprietária pode cadastrar, editar ou remover sócios autorizados.'
