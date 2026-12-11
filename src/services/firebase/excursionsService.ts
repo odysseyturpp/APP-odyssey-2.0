@@ -991,32 +991,34 @@ export async function criarExcursao(
       );
     }
 
-    const capLegal = Number(
-      payload.capacidade_legal_passageiros ?? veiculo.capacidade_legal_passageiros
-    );
+    const capacidadeLegalVeiculo = Number(veiculo.capacidade_legal_passageiros);
+    const qtdFisicos = Number(veiculo.qtd_assentos_fisicos_passageiros);
+    const limiteOperacional = Math.min(capacidadeLegalVeiculo, qtdFisicos);
+    const capLegal = Number(payload.capacidade_legal_passageiros ?? limiteOperacional);
     const qtdBasePlanejada = Number(payload.qtd_base_planejada ?? capLegal);
     const qtdMinimaViabilidade = Number(
       payload.qtd_minima_viabilidade ?? payload.qtd_base_planejada ?? capLegal
     );
-    const qtdFisicos = Number(
-      veiculo.qtd_assentos_fisicos_passageiros || capLegal
-    );
     if (
-      !Number.isSafeInteger(capLegal) ||
-      capLegal < 1 ||
-      capLegal > 200 ||
+      !Number.isSafeInteger(capacidadeLegalVeiculo) ||
+      capacidadeLegalVeiculo < 1 ||
       !Number.isSafeInteger(qtdFisicos) ||
       qtdFisicos < 1 ||
+      !Number.isSafeInteger(limiteOperacional) ||
+      limiteOperacional < 1 ||
+      !Number.isSafeInteger(capLegal) ||
+      capLegal < 1 ||
+      capLegal > limiteOperacional ||
       !Number.isSafeInteger(qtdBasePlanejada) ||
       qtdBasePlanejada < 1 ||
-      qtdBasePlanejada > capLegal ||
+      qtdBasePlanejada > limiteOperacional ||
       !Number.isSafeInteger(qtdMinimaViabilidade) ||
       qtdMinimaViabilidade < 1 ||
-      qtdMinimaViabilidade > capLegal
+      qtdMinimaViabilidade > limiteOperacional
     ) {
       throw new OdysseyServiceError(
         'VALIDACAO_CAPACIDADE',
-        'Capacidade, base planejada e meta mínima devem ser inteiros entre 1 e a capacidade legal do veículo.'
+        'Capacidade legal, meta mínima e base planejada devem respeitar simultaneamente a capacidade legal e os assentos físicos do veículo.'
       );
     }
     const { dias, noites } = calcularDiasNoites(dataSaida, dataRetorno);
@@ -1161,6 +1163,26 @@ export async function atualizarExcursao(
     );
   }
 
+  const targetVeiculoId = cleanText(
+    payload.id_veiculo || existing.id_veiculo,
+    128
+  );
+  if (targetVeiculoId !== existing.id_veiculo) {
+    throw new OdysseyServiceError(
+      'TROCA_VEICULO_NAO_SUPORTADA',
+      'A excursão já possui mapa de assentos vinculado ao veículo original. Para evitar inconsistência de reservas e assentos, não é permitido trocar o veículo após a criação.'
+    );
+  }
+  const veiculoAtual = await store.getDoc<VeiculoRegistro>('veiculos', targetVeiculoId);
+  if (!veiculoAtual || veiculoAtual.status !== 'ATIVO') {
+    throw new OdysseyServiceError(
+      'VEICULO_INDISPONIVEL',
+      'O veículo vinculado à excursão não existe ou não está ativo.'
+    );
+  }
+  const capacidadeLegalVeiculo = Number(veiculoAtual.capacidade_legal_passageiros);
+  const qtdFisicosVeiculo = Number(veiculoAtual.qtd_assentos_fisicos_passageiros);
+  const limiteOperacional = Math.min(capacidadeLegalVeiculo, qtdFisicosVeiculo);
   const capacidadeValidada = Number(
     payload.capacidade_legal_passageiros ?? existing.capacidade_legal_passageiros
   );
@@ -1175,26 +1197,27 @@ export async function atualizarExcursao(
       capacidadeValidada
   );
   if (
+    !Number.isSafeInteger(capacidadeLegalVeiculo) ||
+    capacidadeLegalVeiculo < 1 ||
+    !Number.isSafeInteger(qtdFisicosVeiculo) ||
+    qtdFisicosVeiculo < 1 ||
+    !Number.isSafeInteger(limiteOperacional) ||
+    limiteOperacional < 1 ||
     !Number.isSafeInteger(capacidadeValidada) ||
     capacidadeValidada < 1 ||
-    capacidadeValidada > 200 ||
+    capacidadeValidada > limiteOperacional ||
     !Number.isSafeInteger(basePlanejadaValidada) ||
     basePlanejadaValidada < 1 ||
-    basePlanejadaValidada > capacidadeValidada ||
+    basePlanejadaValidada > limiteOperacional ||
     !Number.isSafeInteger(metaMinimaValidada) ||
     metaMinimaValidada < 1 ||
-    metaMinimaValidada > capacidadeValidada
+    metaMinimaValidada > limiteOperacional
   ) {
     throw new OdysseyServiceError(
       'VALIDACAO_CAPACIDADE',
-      'Capacidade, base planejada e meta mínima devem ser inteiros entre 1 e a capacidade legal de passageiros.'
+      'Capacidade legal, meta mínima e base planejada devem respeitar simultaneamente a capacidade legal e os assentos físicos do veículo.'
     );
   }
-
-  const targetVeiculoId = cleanText(
-    payload.id_veiculo || existing.id_veiculo,
-    128
-  );
   if (targetVeiculoId) {
     const conflicts = await store.listDocs<ExcursaoDoc>('excursoes', {
       filters: [{ field: 'id_veiculo', op: '==', value: targetVeiculoId }],
