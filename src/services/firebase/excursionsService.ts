@@ -1220,10 +1220,10 @@ export async function criarExcursao(
       const docData = {
         id, id_excursao: excId,
         id_ponto_embarque: cleanText(raw.id_ponto_embarque, 128),
-        ordem: Math.max(1, Math.trunc(Number(raw.ordem_parada ?? raw.ordem ?? 1))),
-        horario_previsto: cleanText(raw.horario_embarque ?? raw.horario_previsto ?? '', 24),
+        ordem: Math.max(1, Math.trunc(Number(raw.ordem_parada ?? 1))),
+        horario_previsto: cleanText(raw.horario_embarque ?? '', 24),
         tolerancia_minutos: Math.max(0, Math.trunc(Number(raw.tolerancia_minutos ?? 10))),
-        observacoes: cleanText(raw.orientacao_local ?? raw.observacoes ?? '', 500),
+        observacoes: cleanText(raw.orientacao_local ?? '', 500),
         status: cleanText(raw.status || 'ATIVO', 30), updatedAt: ts,
       };
       await tx.setDoc('embarques', id, docData);
