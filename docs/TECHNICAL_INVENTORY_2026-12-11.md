@@ -161,3 +161,54 @@ As linhas são uma fotografia do commit-base, não uma meta de tamanho. A divis�
 3. Mapear funções da fachada odysseyClient para os serviços atuais e os módulos de UI que as consomem.
 4. Formalizar contratos de repositório/transação e padrão de erros sem mudar comportamento.
 5. Iniciar o primeiro corte vertical pelo caso de uso de criação de excursão, usando os contratos e regras existentes como referência.
+
+
+## 8. Decisão de escopo — serviço único de excursões com custos
+
+A reconstrução tratará a excursão como um único agregado operacional e econômico. Não será criado um serviço separado chamado "custos de excursão". O serviço de excursões será responsável pelo ciclo completo e exporá operações coesas para:
+
+### Operação da viagem
+- criar, editar, listar, detalhar, alterar status e cancelar excursão;
+- validar veículo, agenda/conflitos, capacidade legal e assentos físicos;
+- gerar e administrar assentos;
+- administrar pontos de embarque, roteiro e serviços incluídos;
+- administrar meta mínima de viabilidade e base planejada de passageiros.
+
+### Formação de custos
+- cadastrar, editar e inativar custos planejados;
+- classificar cada custo como fixo ou variável por passageiro;
+- registrar categoria, fornecedor, unidade, quantidade/fator, quantidade de pessoas/noites quando aplicável;
+- calcular custo unitário e total previsto;
+- separar valor previsto de valor efetivamente realizado;
+- vincular despesa realizada ao custo planejado para não duplicar valores;
+- manter combustível incluso no transporte como informação de composição, evitando somar novamente combustível quando já estiver embutido no contrato.
+
+### Precificação e viabilidade
+- somar custos fixos;
+- somar custos variáveis por passageiro;
+- calcular orçamento na meta mínima, na ocupação atual e em cenários simulados;
+- calcular custo projetado total e custo por passageiro;
+- calcular margem de contribuição por passageiro;
+- calcular ponto de equilíbrio em quantidade de passageiros;
+- calcular preço mínimo por passageiro e preço sugerido com margem configurável;
+- mostrar lucro/prejuízo projetado por quantidade de passageiros;
+- alertar quando a meta mínima ultrapassar a capacidade ou quando a margem unitária não cobrir os custos fixos.
+
+### Categorias a contemplar no modelo
+Transporte (ônibus, van ou micro-ônibus), combustível quando não incluso, pedágios, estacionamento, motorista, hospedagem/alimentação da equipe, hospedagem de passageiros, ingressos, taxas/serviços locais, água e lanches, seguro/assistência, divulgação, taxas de pagamento e outros custos.
+
+### Integração com o financeiro
+O serviço de excursões calcula orçamento, custo por passageiro, preço e viabilidade. O módulo financeiro continua dono do fluxo de caixa, contas a pagar/receber, pagamentos e conciliação. Quando uma despesa real for registrada no financeiro e vinculada à excursão/custo planejado, o painel da excursão consome o valor realizado sem duplicar o custo previsto. Portanto: um serviço de domínio para a excursão e seu cálculo; integração com financeiro para movimentação efetiva de dinheiro.
+
+### Regras de cálculo
+- Persistir dinheiro em centavos inteiros.
+- Não misturar valor previsto, contratado, incorrido e pago.
+- Custo variável total = custo variável unitário × passageiros considerados.
+- Orçamento = custos fixos + custos variáveis totais.
+- Margem de contribuição unitária = preço de venda por passageiro − custo variável unitário.
+- Ponto de equilíbrio = arredondar para cima custos fixos ÷ margem de contribuição unitária; se a margem for zero ou negativa, sinalizar inviabilidade.
+- Custo unitário deve usar a base de passageiros explicitamente selecionada (meta mínima, ocupação atual ou cenário), nunca uma ocupação simulada implicitamente.
+- A meta mínima de viabilidade é a referência principal para o preço sugerido inicial; não usar a lotação máxima como pressuposto automático.
+- Regras de arredondamento, descontos, cortesias, crianças por faixa/colo e passageiros não pagantes devem ser explícitas e cobertas por testes.
+
+**Situação atual:** parte dessa lógica já existe em `excursionsService.ts` (painel financeiro da excursão, custos planejados, simulação de ocupação e ponto de equilíbrio). A reconstrução deverá consolidar e completar essa lógica no mesmo serviço de excursões, corrigindo lacunas com testes, e não duplicá-la em um novo serviço.
