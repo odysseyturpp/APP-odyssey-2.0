@@ -112,7 +112,7 @@ service cloud.firestore {
           (!('ativo' in currentUserDoc()) && ('status' in currentUserDoc()) && currentUserDoc().status == 'ATIVO')
         ) &&
         currentUserDoc().email.lower() == authEmailLower() &&
-        currentUserDoc().perfil in ['PROPRIETARIO_MASTER', 'ADMINISTRADOR', 'SOCIO']
+        currentUserDoc().perfil in ['PROPRIETARIO_MASTER', 'SOCIO']
       );
     }
 
