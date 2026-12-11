@@ -900,9 +900,18 @@ export function ExcursionDetailWorkspace({
 
   const handleSaveCalculatorScenario = async () => {
     if (!detailData || !canSimulacoes) return;
-    const pax = Math.max(0, Math.round(Number(calcOcupacao || 0)));
+    const pax = Number(calcOcupacao);
+    const capacidade = Number(detailData.excursao.capacidade_legal_passageiros || 0);
+    if (!Number.isSafeInteger(pax) || pax < 1 || pax > capacidade) {
+      setActionError(`A ocupação da calculadora deve ser um número inteiro entre 1 e ${capacidade} passageiros.`);
+      return;
+    }
+    if (calcResult.erroCalculo) {
+      setActionError(calcResult.erroCalculo);
+      return;
+    }
     const precoUsado =
-      !calcResult.erroCalculo && calcResult.precoSugeridoCent > 0
+      calcResult.precoSugeridoCent > 0
         ? fromCentavos(calcResult.precoSugeridoCent)
         : Number(detailData.excursao.preco_venda_padrao || 0);
     const nomeCenario = `Viabilidade ${pax} pax (${calcModo === 'MARGEM' ? 'Margem' : 'Markup'} ${calcTaxa}%)`;
