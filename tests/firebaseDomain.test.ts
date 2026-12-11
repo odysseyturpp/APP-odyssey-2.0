@@ -433,6 +433,31 @@ async function runTests(): Promise<void> {
     });
     const exc1Id = exc1.excursao.id;
 
+    await expectErrorCode(
+      () => client.criarExcursao({
+        titulo: 'Capacidade acima dos assentos',
+        destino: 'Aparecida',
+        modalidade: 'BATE_VOLTA',
+        data_saida: '2026-08-17',
+        data_retorno: '2026-08-17',
+        id_veiculo: veic.id,
+        capacidade_legal_passageiros: 11,
+        qtd_base_planejada: 11,
+        preco_venda_padrao: 180,
+        status: 'ABERTA',
+      }),
+      'VALIDACAO_CAPACIDADE',
+      'Impede capacidade econômica acima dos assentos físicos'
+    );
+    await expectErrorCode(
+      () => client.atualizarExcursao({
+        id_excursao: exc1Id,
+        id_veiculo: 'veiculo-diferente',
+      }),
+      'TROCA_VEICULO_NAO_SUPORTADA',
+      'Impede trocar veículo sem reconstruir o mapa de assentos'
+    );
+
     // Conflito de veículo no mesmo período
     await expectErrorCode(
       () =>
