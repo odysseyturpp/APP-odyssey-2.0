@@ -761,6 +761,35 @@ export function ExcursionDetailWorkspace({
       setActionError('Informe descrição e valor unitário previsto válido.');
       return;
     }
+
+    const pessoasInformadas = Number(custoPessoas);
+    const noitesInformadas = Number(custoNoites);
+    const fatorInformado = Number(custoFator);
+    const realizadoInformado = custoValorRealizado.trim()
+      ? parsePtBrNumber(custoValorRealizado)
+      : 0;
+
+    if (
+      custoGrupo === 'PERNOITE_ALIMENTACAO_EQUIPE' &&
+      (!Number.isSafeInteger(pessoasInformadas) ||
+        pessoasInformadas < 1 ||
+        !Number.isSafeInteger(noitesInformadas) ||
+        noitesInformadas < 1)
+    ) {
+      setActionError('Quantidade de pessoas e noites deve ser informada em números inteiros maiores que zero.');
+      return;
+    }
+    if (
+      custoGrupo !== 'PERNOITE_ALIMENTACAO_EQUIPE' &&
+      (!Number.isFinite(fatorInformado) || fatorInformado <= 0)
+    ) {
+      setActionError('Informe um fator de quantidade válido, maior que zero.');
+      return;
+    }
+    if (!Number.isFinite(realizadoInformado) || realizadoInformado < 0) {
+      setActionError('O valor realizado deve ser maior ou igual a zero.');
+      return;
+    }
     if (
       transporteTemCombustivelIncluso &&
       custoGrupo !== 'TRANSPORTE' &&
@@ -773,15 +802,13 @@ export function ExcursionDetailWorkspace({
       return;
     }
 
-    const pessoasNum = Math.max(1, Math.round(Number(custoPessoas || 1)));
-    const noitesNum = Math.max(1, Math.round(Number(custoNoites || 1)));
+    const pessoasNum = pessoasInformadas;
+    const noitesNum = noitesInformadas;
     const fatorFinal =
       custoGrupo === 'PERNOITE_ALIMENTACAO_EQUIPE'
         ? pessoasNum * noitesNum
-        : Math.max(1, Number(custoFator || 1));
-    const realizadoNum = custoValorRealizado.trim()
-      ? Math.max(0, parsePtBrNumber(custoValorRealizado))
-      : 0;
+        : fatorInformado;
+    const realizadoNum = realizadoInformado;
 
     setBusyAction('add-cost');
     setActionError(null);
@@ -905,8 +932,14 @@ export function ExcursionDetailWorkspace({
     if (!detailData || !canSimulacoes) return;
     const qtd = Number(simOcupacao);
     const preco = parsePtBrNumber(simPreco);
-    if (!simNome.trim() || !Number.isFinite(qtd) || !Number.isFinite(preco)) {
-      setActionError('Preencha nome do cenário, ocupação e preço.');
+    if (
+      !simNome.trim() ||
+      !Number.isSafeInteger(qtd) ||
+      qtd < 0 ||
+      !Number.isFinite(preco) ||
+      preco < 0
+    ) {
+      setActionError('Informe um nome, uma ocupação em número inteiro não negativo e um preço maior ou igual a zero.');
       return;
     }
     setBusyAction('add-sim');
@@ -915,8 +948,8 @@ export function ExcursionDetailWorkspace({
       await client.criarSimulacaoOcupacao({
         id_excursao: detailData.excursao.id,
         nome_cenario: simNome.trim(),
-        ocupacao_simulada_qtd: Math.max(0, Math.round(qtd)),
-        preco_simulado_passageiro: Math.max(0, preco),
+        ocupacao_simulada_qtd: qtd,
+        preco_simulado_passageiro: preco,
       });
       setSimNome('');
       await onRefreshDetail(detailData.excursao.id);
@@ -2198,6 +2231,7 @@ export function ExcursionDetailWorkspace({
                                 <input
                                   type="number"
                                   min={1}
+                                  step={1}
                                   value={custoPessoas}
                                   onChange={(e) => setCustoPessoas(e.target.value)}
                                   className="w-full min-h-8 rounded border border-white/10 bg-black/30 px-2 text-xs text-slate-100 tabular-nums"
@@ -2208,6 +2242,7 @@ export function ExcursionDetailWorkspace({
                                 <input
                                   type="number"
                                   min={1}
+                                  step={1}
                                   value={custoNoites}
                                   onChange={(e) => setCustoNoites(e.target.value)}
                                   className="w-full min-h-8 rounded border border-white/10 bg-black/30 px-2 text-xs text-slate-100 tabular-nums"
@@ -2250,7 +2285,8 @@ export function ExcursionDetailWorkspace({
                             {custoGrupo !== 'PERNOITE_ALIMENTACAO_EQUIPE' && (
                               <input
                                 type="number"
-                                min={1}
+                                min={0.000001}
+                                step="any"
                                 value={custoFator}
                                 onChange={(e) => setCustoFator(e.target.value)}
                                 placeholder="Qtd / Fator"
