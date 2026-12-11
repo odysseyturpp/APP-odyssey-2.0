@@ -1002,28 +1002,6 @@ export async function criarExcursao(
     }
   }
 
-  const allExcursoes = await store.listDocs<ExcursaoDoc>('excursoes', {
-    filters: [{ field: 'id_veiculo', op: '==', value: payload.id_veiculo }],
-    limitCount: 200,
-  });
-
-  for (const other of allExcursoes) {
-    if (other.id === excId || ['CANCELADA', 'CONCLUIDA'].includes(other.status)) continue;
-    if (
-      datasSeSobrepoem(
-        dataSaida,
-        dataRetorno,
-        other.data_saida,
-        other.data_retorno || other.data_saida
-      )
-    ) {
-      throw new OdysseyServiceError(
-        'CONFLITO_VEICULO',
-        `O veículo já está alocado na excursão ${other.codigo_excursao} (${other.titulo}) no mesmo período.`
-      );
-    }
-  }
-
   const precoCentavos = toCentavos(payload.preco_venda_padrao);
   if (precoCentavos < 0) {
     throw new OdysseyServiceError(
@@ -1050,6 +1028,35 @@ export async function criarExcursao(
         'VEICULO_INDISPONIVEL',
         `O veículo ${veiculo.nome_identificacao} está com status ${veiculo.status}.`
       );
+    }
+
+    // A leitura da agenda ocorre dentro da transação. A atualização do documento
+    // do veículo abaixo serializa criações concorrentes para o mesmo veículo.
+    const excursoesDoVeiculo = await tx.listDocs<ExcursaoDoc>('excursoes', {
+      filters: [{ field: 'id_veiculo', op: '==', value: payload.id_veiculo }],
+      limitCount: 1000,
+    });
+    if (excursoesDoVeiculo.length >= 1000) {
+      throw new OdysseyServiceError(
+        'AGENDA_VEICULO_LIMIT',
+        'A agenda deste veículo excedeu o limite de segurança para validação automática. Solicite revisão antes de cadastrar outra excursão.'
+      );
+    }
+    for (const other of excursoesDoVeiculo) {
+      if (other.id === excId || ['CANCELADA', 'CONCLUIDA'].includes(other.status)) continue;
+      if (
+        datasSeSobrepoem(
+          dataSaida,
+          dataRetorno,
+          other.data_saida,
+          other.data_retorno || other.data_saida
+        )
+      ) {
+        throw new OdysseyServiceError(
+          'CONFLITO_VEICULO',
+          `O veículo já está alocado na excursão ${other.codigo_excursao} (${other.titulo}) no mesmo período.`
+        );
+      }
     }
 
     const capLegal = Math.trunc(Number(
@@ -1095,6 +1102,9 @@ export async function criarExcursao(
       (await nextSequentialCode(store, tx, 'excursoes', 'EXC'));
 
     const ts = store.serverTimestampValue();
+    // Escrita no documento do veículo funciona como mutex transacional:
+    // outra criação concorrente para este veículo terá de repetir a leitura da agenda.
+    await tx.updateDoc('veiculos', veiculo.id, { updatedAt: ts });
     const excDoc: ExcursaoDoc = {
       id: excId,
       codigo_excursao: codigo,
