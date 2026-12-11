@@ -11,6 +11,7 @@ import {
   datasSeSobrepoem,
   generateId,
   nextSequentialCode,
+  sha256Hex,
 } from './helpers';
 import {
   OdysseyServiceError,
@@ -995,20 +996,15 @@ export async function criarExcursao(
     );
   }
 
-  if (payload.chave_idempotencia) {
-    const dup = await store.listDocs<ExcursaoDoc>('excursoes', {
-      filters: [
-        {
-          field: 'chave_idempotencia',
-          op: '==',
-          value: payload.chave_idempotencia,
-        },
-      ],
-      limitCount: 2,
-    });
-    if (dup[0]) {
-      const det = await detalharExcursao(store, dup[0].id);
-      return { ...det, idempotente: true };
+  const chaveIdempotencia = cleanText(payload.chave_idempotencia, 160);
+  const excId = chaveIdempotencia
+    ? `exc_${await sha256Hex(chaveIdempotencia)}`
+    : generateId('exc');
+  if (chaveIdempotencia) {
+    const duplicate = await store.getDoc<ExcursaoDoc>('excursoes', excId);
+    if (duplicate) {
+      const detail = await detalharExcursao(store, excId);
+      return { ...detail, idempotente: true };
     }
   }
 
@@ -1041,8 +1037,15 @@ export async function criarExcursao(
     );
   }
 
-  const excId = generateId('exc');
+  let idempotente = false;
   await store.runTransaction(async (tx) => {
+    if (chaveIdempotencia) {
+      const duplicate = await tx.getDoc<ExcursaoDoc>('excursoes', excId);
+      if (duplicate) {
+        idempotente = true;
+        return;
+      }
+    }
     const veiculo = await tx.getDoc<VeiculoRegistro>('veiculos', payload.id_veiculo);
     if (!veiculo) {
       throw new OdysseyServiceError('NAO_ENCONTRADO', 'Veículo não encontrado.');
@@ -1159,7 +1162,7 @@ export async function criarExcursao(
       preco_venda_padrao_centavos: precoCentavos,
       sinal_minimo_percentual: Number(payload.sinal_minimo_percentual ?? 30),
       data_limite_quitacao: cleanText(payload.data_limite_quitacao, 24),
-      chave_idempotencia: cleanText(payload.chave_idempotencia, 160),
+      chave_idempotencia: chaveIdempotencia,
       status: payload.status || 'ABERTA',
     };
 
@@ -1293,7 +1296,8 @@ export async function criarExcursao(
   });
 
 
-  return detalharExcursao(store, excId);
+  const detail = await detalharExcursao(store, excId);
+  return idempotente ? { ...detail, idempotente: true } : detail;
 }
 
 export async function atualizarExcursao(
