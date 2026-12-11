@@ -1194,33 +1194,90 @@ export async function criarExcursao(
       });
     }
 
+
+    // Itens auxiliares são gravados na mesma transação da excursão.
+    const embarquesSalvos: Array<Record<string, unknown>> = [];
+    for (const raw of payload.embarques || []) {
+      if (raw.excluir || !cleanText(raw.id_ponto_embarque, 128)) continue;
+      const id = raw.id ? String(raw.id) : generateId('emb');
+      const docData = {
+        id, id_excursao: excId,
+        id_ponto_embarque: cleanText(raw.id_ponto_embarque, 128),
+        ordem: Math.max(1, Math.trunc(Number(raw.ordem_parada ?? raw.ordem ?? 1))),
+        horario_previsto: cleanText(raw.horario_embarque ?? raw.horario_previsto ?? '', 24),
+        tolerancia_minutos: Math.max(0, Math.trunc(Number(raw.tolerancia_minutos ?? 10))),
+        observacoes: cleanText(raw.orientacao_local ?? raw.observacoes ?? '', 500),
+        status: cleanText(raw.status || 'ATIVO', 30), updatedAt: ts,
+      };
+      await tx.setDoc('embarques', id, docData);
+      embarquesSalvos.push(docData);
+    }
+
+    const roteiroSalvo: Array<Record<string, unknown>> = [];
+    for (const raw of payload.roteiro || []) {
+      if (raw.excluir && raw.id) continue;
+      const id = raw.id ? String(raw.id) : generateId('rot');
+      const docData = {
+        id, id_excursao: excId,
+        dia_numero: Math.max(1, Math.trunc(Number(raw.dia_numero || 1))),
+        titulo_dia: cleanText(raw.titulo_atividade ?? raw.titulo_dia ?? 'Atividade', 180),
+        descricao_atividades: cleanText(raw.descricao_detalhada ?? raw.descricao_atividades ?? '', 2000),
+        horario_referencia: cleanText(raw.hora_inicio ?? raw.horario_referencia ?? '', 40),
+        data_atividade: cleanText(raw.data_atividade, 24),
+        hora_inicio: cleanText(raw.hora_inicio, 16),
+        hora_fim: cleanText(raw.hora_fim, 16),
+        ordem_no_dia: Math.max(1, Math.trunc(Number(raw.ordem_no_dia || 1))),
+        tipo_bloco: cleanText(raw.tipo_bloco || 'PASSEIO', 40),
+        local_ou_estabelecimento: cleanText(raw.local_ou_estabelecimento, 200),
+        orientacoes_passageiros: cleanText(raw.orientacoes_passageiros, 1000),
+        status: cleanText(raw.status || 'ATIVO', 30), updatedAt: ts,
+      };
+      await tx.setDoc('excursao_roteiro', id, docData);
+      roteiroSalvo.push(docData);
+    }
+
+    const servicosSalvos: Array<Record<string, unknown>> = [];
+    for (const raw of payload.servicos || []) {
+      if (raw.excluir && raw.id) continue;
+      const id = raw.id ? String(raw.id) : generateId('srv');
+      const idCatalogo = cleanText(raw.id_servico_catalogo, 128);
+      const docData: Record<string, unknown> = {
+        id, id_excursao: excId,
+        ...(idCatalogo ? { id_servico_catalogo: idCatalogo } : {}),
+        categoria_servico: cleanText(raw.categoria_servico || 'GERAL', 60),
+        nome_servico: cleanText(raw.nome_item ?? raw.nome_servico ?? 'Serviço', 180),
+        incluso: Boolean(raw.esta_incluido ?? raw.incluso ?? true),
+        valor_adicional_centavos: toCentavos(raw.valor_opcional_referencia ?? raw.valor_adicional ?? 0),
+        ordem_exibicao: Math.max(1, Math.trunc(Number(raw.ordem_exibicao || 1))),
+        observacoes: cleanText(raw.observacoes, 500),
+        status: cleanText(raw.status || 'ATIVO', 30), updatedAt: ts,
+      };
+      await tx.setDoc('excursao_servicos', id, docData);
+      servicosSalvos.push(docData);
+    }
+
+    if (embarquesSalvos.length) await appendAuditRecord(store, tx, actor, {
+      acao: 'SALVAR_EMBARQUES_EXCURSAO', aba_entidade: 'EMBARQUES',
+      id_entidade: excId, motivo: `${embarquesSalvos.length} embarques salvos`,
+    });
+    if (roteiroSalvo.length) await appendAuditRecord(store, tx, actor, {
+      acao: 'SALVAR_ROTEIRO_EXCURSAO', aba_entidade: 'EXCURSAO_ROTEIRO',
+      id_entidade: excId, motivo: `${roteiroSalvo.length} itens salvos`,
+    });
+    if (servicosSalvos.length) await appendAuditRecord(store, tx, actor, {
+      acao: 'SALVAR_SERVICOS_EXCURSAO', aba_entidade: 'EXCURSAO_SERVICOS',
+      id_entidade: excId, motivo: `${servicosSalvos.length} serviços atualizados`,
+    });
+
     await appendAuditRecord(store, tx, actor, {
       acao: 'CRIAR_EXCURSAO',
       aba_entidade: 'EXCURSOES',
       id_entidade: excId,
-      motivo: `${codigo} - ${titulo}`,
+      motivo: `${codigo} - `${titulo}`,
       dados_depois: excDoc,
     });
   });
 
-  if (Array.isArray(payload.embarques) && payload.embarques.length > 0) {
-    await salvarEmbarquesExcursao(store, {
-      id_excursao: excId,
-      itens: payload.embarques as Array<Record<string, unknown>>,
-    });
-  }
-  if (Array.isArray(payload.roteiro) && payload.roteiro.length > 0) {
-    await salvarRoteiroExcursao(store, {
-      id_excursao: excId,
-      itens: payload.roteiro,
-    });
-  }
-  if (Array.isArray(payload.servicos) && payload.servicos.length > 0) {
-    await salvarServicosExcursao(store, {
-      id_excursao: excId,
-      itens: payload.servicos,
-    });
-  }
 
   return detalharExcursao(store, excId);
 }
