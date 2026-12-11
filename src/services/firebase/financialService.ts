@@ -1094,6 +1094,12 @@ export async function salvarDespesa(
   if (payload.id && !existing) {
     throw new OdysseyServiceError('NAO_ENCONTRADO', 'Despesa não encontrada.');
   }
+  if (existing && valorCent < Number(existing.valor_pago_centavos || 0)) {
+    throw new OdysseyServiceError(
+      'VALOR_INFERIOR_AO_PAGO',
+      'O valor da obrigação não pode ficar abaixo do total já pago. Registre primeiro o estorno ou ajuste financeiro correspondente.'
+    );
+  }
 
   const targetExcursaoId = cleanText(
     payload.id_excursao ?? existing?.id_excursao,

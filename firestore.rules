@@ -1240,15 +1240,17 @@ service cloud.firestore {
       );
       allow list: if isAdmin() || (isEmailVerifiedSignedIn() && resource.data.email.lower() == authEmailLower());
 
+      // Somente a conta proprietária administra a lista de sócios autorizados.
+      // Os demais sócios podem operar o sistema, mas não conceder acesso a terceiros.
       allow create: if isValidId(usuarioId) &&
-        isActiveMember() &&
+        isMasterOwner() &&
         isValidUsuario(incoming()) &&
         incoming().id == usuarioId &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time;
 
       allow update: if isValidId(usuarioId) &&
-        isActiveMember() &&
+        isMasterOwner() &&
         isValidUsuario(incoming()) &&
         incoming().id == usuarioId &&
         (!('id' in existing()) || incoming().id == existing().id) &&
@@ -1259,7 +1261,7 @@ service cloud.firestore {
         ) &&
         incoming().updatedAt == request.time;
 
-      allow delete: if isValidId(usuarioId) && isActiveMember();
+      allow delete: if isValidId(usuarioId) && isMasterOwner();
     }
 
     match /auth_uid_index/{uid} {
@@ -1316,7 +1318,7 @@ service cloud.firestore {
           (masterLockExists() && masterLockData().master_uid == request.auth.uid)
         );
 
-      allow delete: if isValidId(uid) && isActiveMember();
+      allow delete: if isValidId(uid) && isMasterOwner();
     }
 
     match /sistema_bootstrap/{lockId} {
@@ -1338,7 +1340,7 @@ service cloud.firestore {
       allow get: if isValidId(perfilId) && isActiveMember();
       allow list: if isActiveMember();
       allow create, update: if isValidId(perfilId) &&
-        (isAdmin() || isMasterBootstrap()) &&
+        isMasterOwner() &&
         isValidPerfil(incoming()) &&
         incoming().id == perfilId &&
         incoming().updatedAt == request.time;
@@ -1349,7 +1351,7 @@ service cloud.firestore {
       allow get: if isValidId(permissaoId) && isActiveMember();
       allow list: if isActiveMember();
       allow create, update: if isValidId(permissaoId) &&
-        (isAdmin() || isMasterBootstrap()) &&
+        isMasterOwner() &&
         isValidPermissao(incoming()) &&
         incoming().id == permissaoId &&
         incoming().updatedAt == request.time;

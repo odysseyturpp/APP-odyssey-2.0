@@ -85,11 +85,12 @@ async function run() {
     }));
     await assertSucceeds(deleteDoc(doc(activeDb, 'clientes', 'cliente_novo')));
 
-    // Acesso unificado também permite administrar usuários autorizados.
-    await assertSucceeds(setDoc(doc(activeDb, 'usuarios', 'usr_novo'), {
-      id: 'usr_novo',
+    // Um sócio ativo não pode conceder acesso a uma conta de terceiro.
+    // A administração da lista de sócios é exclusiva da conta proprietária.
+    await assertFails(setDoc(doc(activeDb, 'usuarios', 'usr_nao_autorizado'), {
+      id: 'usr_nao_autorizado',
       username: 'novo_usuario',
-      nome_completo: 'Novo Usuário',
+      nome_completo: 'Usuário Não Autorizado',
       email: 'novo@example.com',
       perfil: 'ADMINISTRADOR',
       permissoes: ['*'],
@@ -99,7 +100,13 @@ async function run() {
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     }));
-    await assertSucceeds(deleteDoc(doc(activeDb, 'usuarios', 'usr_novo')));
+    await assertFails(deleteDoc(doc(activeDb, 'usuarios', 'usr_active')));
+    await assertFails(setDoc(doc(activeDb, 'perfis', 'perfil_nao_autorizado'), {
+      id: 'perfil_nao_autorizado',
+      nome: 'Perfil não autorizado',
+      permissoes: ['*'],
+      updatedAt: serverTimestamp(),
+    }));
 
     // A trava de bootstrap continua imutável mesmo para membro ativo.
     await env.withSecurityRulesDisabled(async (context) => {
@@ -133,7 +140,7 @@ async function run() {
     const anonymousDb = env.unauthenticatedContext().firestore();
     await assertFails(getDoc(doc(anonymousDb, 'clientes', 'cliente_existente')));
 
-    console.log('OK: emulador Firestore confirmou acesso unificado, CRUD operacional, gestão de usuários e bloqueios de segurança.');
+    console.log('OK: emulador Firestore confirmou CRUD dos sócios, bloqueio de concessão de acesso e bloqueios de segurança.');
   } finally {
     await env.cleanup();
   }

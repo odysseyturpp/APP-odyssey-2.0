@@ -929,7 +929,19 @@ export async function logout(
 }
 
 function assertAdminOrMaster(_user: AuthUsuario): void {
-  // O portal possui um único nível de acesso para todos os membros ativos.
+  // Todos os sócios autorizados possuem acesso integral ao portal.
+}
+
+function assertMasterOwner(user: AuthUsuario): void {
+  if (
+    user.perfil !== 'PROPRIETARIO_MASTER' ||
+    normalizeEmail(user.email || '') !== MASTER_OWNER_EMAIL
+  ) {
+    throw new OdysseyServiceError(
+      'ACESSO_RESTRITO',
+      'Somente a conta proprietária pode cadastrar, editar ou remover sócios autorizados.'
+    );
+  }
 }
 
 export async function listarUsuarios(
@@ -950,7 +962,7 @@ export async function salvarUsuario(
   payload: SalvarUsuarioPayload
 ): Promise<UsuarioSistema> {
   const { user, actor } = await requireAuthenticatedActor(store);
-  assertAdminOrMaster(user);
+  assertMasterOwner(user);
 
   const emailErr = validateAuthorizedEmail(payload.email);
   if (emailErr) {
@@ -1073,7 +1085,7 @@ export async function revogarSessoesUsuario(
   payload: RevogarSessoesUsuarioPayload
 ): Promise<RevogarSessoesUsuarioResponse> {
   const { user, actor } = await requireAuthenticatedActor(store);
-  assertAdminOrMaster(user);
+  assertMasterOwner(user);
 
   const target = await store.getDoc<UsuarioFirestoreDoc>(
     'usuarios',
