@@ -117,7 +117,7 @@ export function calculateExcursionEconomics(
       contribution > 0 ? Math.ceil(fixed / contribution) : 'INVIAVEL',
     passageiros_base: base,
     passageiros_cenario: scenario,
-    capacidade,
+    capacidade: capacity,
     cenario_excede_capacidade: scenario > capacity,
   };
 }
