@@ -91,5 +91,15 @@ assertThrows(
   }),
   'Meta minima zero'
 );
+assertThrows(
+  () => calculateExcursionEconomics({
+    custos: [],
+    passageiros_base: 41,
+    passageiros_cenario: 30,
+    capacidade: 40,
+    preco_passageiro_centavos: 10000,
+  }),
+  'Meta minima acima da capacidade'
+);
 
 console.log('Motor economico de excursao: testes concluidos com sucesso.');
