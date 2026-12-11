@@ -922,6 +922,9 @@ export async function criarExcursao(
   };
   const chaveIdempotencia = cleanText(payload.chave_idempotencia, 160);
   const excId = chaveIdempotencia ? `exc_${await sha256Hex(chaveIdempotencia)}` : generateId('exc');
+  if ((payload.cidades_roteiro?.length || 0) > 20) {
+    throw new OdysseyServiceError('VALIDACAO_ROTEIRO', 'A excursão aceita no máximo 20 cidades no roteiro.');
+  }
   const quantidadeAuxiliar =
     (payload.embarques?.filter((item) => !item.excluir && cleanText(item.id_ponto_embarque, 128)).length || 0) +
     (payload.roteiro?.length || 0) +
