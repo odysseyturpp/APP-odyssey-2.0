@@ -21,6 +21,9 @@ export interface ExcursionEconomicsInput {
   custos: ExcursionCostInput[];
   passageiros_base: number;
   passageiros_cenario: number;
+  pessoas_custo_base?: number;
+  pessoas_custo_cenario?: number;
+  pagantes_cenario?: number;
   capacidade: number;
   preco_passageiro_centavos: number;
 }
@@ -38,6 +41,9 @@ export interface ExcursionEconomicsResult {
   ponto_equilibrio_passageiros: number | 'INVIAVEL';
   passageiros_base: number;
   passageiros_cenario: number;
+  pessoas_custo_base: number;
+  pessoas_custo_cenario: number;
+  pagantes_cenario: number;
   capacidade: number;
   cenario_excede_capacidade: boolean;
 }
@@ -64,6 +70,12 @@ export function calculateExcursionEconomics(
   const capacity = positiveCount(input.capacidade, 'capacidade');
   if (base > capacity) {
     throw new Error('passageiros_base nao pode exceder a capacidade da excursao.');
+  }
+  const baseCostPeople = nonNegativeInteger(input.pessoas_custo_base ?? base, 'pessoas_custo_base');
+  const scenarioCostPeople = nonNegativeInteger(input.pessoas_custo_cenario ?? scenario, 'pessoas_custo_cenario');
+  const payingPeople = nonNegativeInteger(input.pagantes_cenario ?? scenario, 'pagantes_cenario');
+  if (baseCostPeople > base || scenarioCostPeople > scenario || payingPeople > scenario) {
+    throw new Error('Pessoas com custo e pagantes nao podem exceder o total de passageiros.');
   }
   const price = nonNegativeInteger(
     input.preco_passageiro_centavos,
@@ -118,9 +130,10 @@ export function calculateExcursionEconomics(
     }
   }
 
-  const baseTotal = fixed + variableUnit * base;
-  const scenarioTotal = fixed + variableUnit * scenario;
-  if (![fixed, variableUnit, baseTotal, scenarioTotal, price * scenario].every(Number.isSafeInteger)) {
+  const baseTotal = fixed + variableUnit * baseCostPeople;
+  const scenarioTotal = fixed + variableUnit * scenarioCostPeople;
+  const scenarioRevenue = price * payingPeople;
+  if (![fixed, variableUnit, baseTotal, scenarioTotal, scenarioRevenue].every(Number.isSafeInteger)) {
     throw new Error('O total calculado excede o limite seguro de centavos.');
   }
   const contribution = price - variableUnit;
@@ -131,14 +144,17 @@ export function calculateExcursionEconomics(
     custo_total_base_centavos: baseTotal,
     custo_unitario_base_centavos: Math.ceil(baseTotal / base),
     custo_total_cenario_centavos: scenarioTotal,
-    receita_cenario_centavos: price * scenario,
-    resultado_cenario_centavos: price * scenario - scenarioTotal,
+    receita_cenario_centavos: scenarioRevenue,
+    resultado_cenario_centavos: scenarioRevenue - scenarioTotal,
     margem_contribuicao_unitaria_centavos: contribution,
     preco_minimo_base_centavos: Math.ceil(baseTotal / base),
     ponto_equilibrio_passageiros:
       contribution > 0 ? Math.ceil(fixed / contribution) : 'INVIAVEL',
     passageiros_base: base,
     passageiros_cenario: scenario,
+    pessoas_custo_base: baseCostPeople,
+    pessoas_custo_cenario: scenarioCostPeople,
+    pagantes_cenario: payingPeople,
     capacidade: capacity,
     cenario_excede_capacidade: scenario > capacity,
   };

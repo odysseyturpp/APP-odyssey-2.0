@@ -102,4 +102,24 @@ assertThrows(
   'Meta minima acima da capacidade'
 );
 
+const differentiated = calculateExcursionEconomics({
+  custos: [
+    { tipo_custo: 'FIXO', valor_centavos: 10000 },
+    { tipo_custo: 'VARIAVEL_PASSAGEIRO', valor_unitario_previsto_centavos: 1000 },
+  ],
+  passageiros_base: 10, passageiros_cenario: 10, pessoas_custo_base: 8,
+  pessoas_custo_cenario: 8, pagantes_cenario: 7, capacidade: 20,
+  preco_passageiro_centavos: 5000,
+});
+assertEqual(differentiated.custo_total_base_centavos, 18000, 'Custo base considera pessoas com custo');
+assertEqual(differentiated.custo_total_cenario_centavos, 18000, 'Custo cenário considera pessoas com custo');
+assertEqual(differentiated.receita_cenario_centavos, 35000, 'Receita considera somente pagantes');
+assertEqual(differentiated.resultado_cenario_centavos, 17000, 'Resultado desconta custos das pessoas com custo');
+assertEqual(differentiated.pessoas_custo_cenario, 8, 'Quantidade de pessoas com custo');
+assertEqual(differentiated.pagantes_cenario, 7, 'Quantidade de pagantes');
+assertThrows(() => calculateExcursionEconomics({
+  custos: [], passageiros_base: 5, passageiros_cenario: 5,
+  pessoas_custo_cenario: 6, capacidade: 10, preco_passageiro_centavos: 1000,
+}), 'Rejeita pessoas com custo acima do total');
+
 console.log('Motor economico de excursao: testes concluidos com sucesso.');

@@ -154,6 +154,8 @@ interface ReservaPassageiroDoc {
   id_ponto_embarque?: string;
   categoria_tarifa?: string;
   ocupa_assento?: boolean;
+  conta_capacidade_legal?: boolean;
+  gera_custo_variavel?: boolean;
   crianca_colo?: boolean;
   valor_individual_centavos?: number;
   embarcou_ida?: boolean;
@@ -270,6 +272,7 @@ export function computeOcupacaoLive(
     (rp) => rp.ocupa_assento === false || rp.crianca_colo === true
   ).length;
   const passageirosTotaisAtivos = activePax.length;
+  const passageirosCapacidadeLegal = activePax.filter((rp) => rp.conta_capacidade_legal !== false).length;
   const passageirosConfirmados = activePax.filter((rp) =>
     confirmedResIds.has(rp.id_reserva)
   ).length;
@@ -285,7 +288,7 @@ export function computeOcupacaoLive(
   const vagasLegaisDisponiveis = Math.max(
     0,
     Number(exc.capacidade_legal_passageiros || totalFisicos) -
-      passageirosTotaisAtivos
+      passageirosCapacidadeLegal
   );
   const vagasDisponiveis = Math.min(
     vagasAssentoDisponiveis,
@@ -293,7 +296,7 @@ export function computeOcupacaoLive(
   );
   const baseCapacidade = Math.max(1, Number(exc.capacidade_legal_passageiros || totalFisicos || 1));
   const taxaOcupacao = roundPercent(
-    (passageirosTotaisAtivos / baseCapacidade) * 100,
+    (passageirosCapacidadeLegal / baseCapacidade) * 100,
     1
   );
 

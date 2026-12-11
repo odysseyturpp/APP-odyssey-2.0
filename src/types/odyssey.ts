@@ -747,6 +747,8 @@ export interface CriarPreReservaPayload {
     id_embarque: string;
     categoria_tarifa?: string;
     ocupa_assento?: boolean;
+    conta_capacidade_legal?: boolean;
+    gera_custo_variavel?: boolean;
     valor_individual?: number;
   }>;
   parcelas?: Array<{

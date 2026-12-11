@@ -66,6 +66,8 @@ interface ReservaPassageiroDoc {
   id_ponto_embarque?: string;
   categoria_tarifa?: string;
   ocupa_assento?: boolean;
+  conta_capacidade_legal?: boolean;
+  gera_custo_variavel?: boolean;
   crianca_colo?: boolean;
   valor_individual_centavos?: number;
   embarcou_ida?: boolean;
@@ -416,7 +418,7 @@ export async function criarPreReserva(
         rpId
       );
       if (freshRp && freshRp.status === 'ATIVO' && activeReservaIds.has(freshRp.id_reserva)) {
-        currentActivePaxCount += 1;
+        if (freshRp.conta_capacidade_legal !== false) currentActivePaxCount += 1;
         activePassengerSet.add(freshRp.id_passageiro);
       }
     }
@@ -459,8 +461,9 @@ export async function criarPreReserva(
       }
     }
 
+    const legalCapacityDemand = payload.passageiros.filter((p) => p.conta_capacidade_legal !== false).length;
     if (
-      currentActivePaxCount + payload.passageiros.length >
+      currentActivePaxCount + legalCapacityDemand >
       exc.capacidade_legal_passageiros
     ) {
       throw new OdysseyServiceError(
@@ -598,9 +601,15 @@ export async function criarPreReserva(
       const seat = paxInput.id_assento
         ? seatDocsMap.get(paxInput.id_assento)
         : undefined;
-      const occupies =
-        paxInput.ocupa_assento !== false &&
-        paxInput.categoria_tarifa !== 'CRIANCA_COLO';
+      const occupies = paxInput.ocupa_assento !== false && paxInput.categoria_tarifa !== 'CRIANCA_COLO';
+      const countsLegalCapacity = paxInput.conta_capacidade_legal !== false;
+      const generatesVariableCost = paxInput.gera_custo_variavel !== false;
+      if (paxInput.id_assento && !occupies) {
+        throw new OdysseyServiceError('ASSENTO_INCOMPATIVEL', 'Passageiro sem assento não pode receber uma poltrona vinculada.');
+      }
+      if (occupies && !paxInput.id_assento) {
+        throw new OdysseyServiceError('ASSENTO_OBRIGATORIO', 'Passageiro que ocupa assento precisa ter uma poltrona vinculada.');
+      }
       const rpId = generateId('rpx');
       const partId = generateId('prt');
 
@@ -617,6 +626,8 @@ export async function criarPreReserva(
           40
         ),
         ocupa_assento: occupies,
+        conta_capacidade_legal: countsLegalCapacity,
+        gera_custo_variavel: generatesVariableCost,
         crianca_colo: !occupies,
         valor_individual_centavos: valCent,
         embarcou_ida: false,
@@ -636,6 +647,9 @@ export async function criarPreReserva(
         id_passageiro: paxInput.id_passageiro,
         id_cliente: payload.id_cliente,
         numero_assento: seat?.numero_assento ?? 0,
+        ocupa_assento: occupies,
+        conta_capacidade_legal: countsLegalCapacity,
+        gera_custo_variavel: generatesVariableCost,
         crianca_colo: !occupies,
         status_participacao: 'ATIVO',
         updatedAt: ts,
