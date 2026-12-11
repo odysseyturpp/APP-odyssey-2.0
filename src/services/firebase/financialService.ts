@@ -37,6 +37,8 @@ interface ReservaDoc {
   valor_liquido_centavos: number;
   valor_pago_centavos: number;
   saldo_pendente_centavos: number;
+  valor_multa_retida_centavos?: number;
+  valor_devolucao_pendente_centavos?: number;
   status_reserva: string;
   status_financeiro: string;
 }
@@ -426,10 +428,16 @@ export async function registrarPagamento(
     if (!res) {
       throw new OdysseyServiceError('NAO_ENCONTRADO', 'Reserva não encontrada.');
     }
-    if (['CANCELADA', 'EXPIRADA'].includes(res.status_reserva)) {
+    const reservaEmEncerramento = ['CANCELADA', 'NO_SHOW'].includes(res.status_reserva);
+    if (
+      res.status_reserva === 'EXPIRADA' ||
+      (reservaEmEncerramento &&
+        (Number(res.saldo_pendente_centavos || 0) <= 0 ||
+          Number(res.valor_devolucao_pendente_centavos || 0) > 0))
+    ) {
       throw new OdysseyServiceError(
         'ESTADO_TERMINAL',
-        'Não é possível registrar pagamento em reserva cancelada ou expirada.'
+        'A reserva encerrada não possui multa pendente para recebimento.'
       );
     }
 
@@ -579,9 +587,12 @@ export async function registrarPagamento(
       }
 
       const nextPagoReserva = (res.valor_pago_centavos || 0) + valorBrutoCent;
+      const baseObrigacaoReserva = reservaEmEncerramento
+        ? Number(res.valor_multa_retida_centavos || 0)
+        : res.valor_liquido_centavos;
       const nextSaldoReserva = Math.max(
         0,
-        res.valor_liquido_centavos - nextPagoReserva
+        baseObrigacaoReserva - nextPagoReserva
       );
       const nextStatusFin =
         nextSaldoReserva === 0
@@ -1109,20 +1120,38 @@ export async function estornarPagamento(
       updatedAt: ts,
     });
 
+    const reservaEncerrada = ['CANCELADA', 'NO_SHOW', 'EXPIRADA'].includes(res.status_reserva);
+    const devolucaoPendenteAtual = Math.max(0, Number(res.valor_devolucao_pendente_centavos || 0));
+    if (reservaEncerrada && valorEstornoCent > devolucaoPendenteAtual) {
+      throw new OdysseyServiceError(
+        'ESTORNO_EXCEDE_DEVOLUCAO_PENDENTE',
+        'O estorno excede o valor de devolução pendente após o cancelamento.'
+      );
+    }
     const nextPagoReserva = Math.max(0, (res.valor_pago_centavos || 0) - valorEstornoCent);
-    const nextSaldoReserva = Math.max(
-      0,
-      res.valor_liquido_centavos - nextPagoReserva
-    );
+    const obrigacaoReserva = reservaEncerrada
+      ? Number(res.valor_multa_retida_centavos || 0)
+      : res.valor_liquido_centavos;
+    const nextSaldoReserva = Math.max(0, obrigacaoReserva - nextPagoReserva);
+    const nextDevolucaoPendente = reservaEncerrada
+      ? Math.max(0, devolucaoPendenteAtual - valorEstornoCent)
+      : devolucaoPendenteAtual;
+    const nextStatusFinanceiro = reservaEncerrada
+      ? nextDevolucaoPendente > 0
+        ? 'DEVOLUCAO_PENDENTE'
+        : nextSaldoReserva > 0
+          ? nextPagoReserva > 0 ? 'PARCIAL' : 'PENDENTE'
+          : 'QUITADA'
+      : nextPagoReserva === 0
+        ? 'ESTORNADA'
+        : nextSaldoReserva === 0
+          ? 'QUITADA'
+          : 'PARCIAL';
     await tx.updateDoc('reservas', res.id, {
       valor_pago_centavos: nextPagoReserva,
       saldo_pendente_centavos: nextSaldoReserva,
-      status_financeiro:
-        nextPagoReserva === 0
-          ? 'ESTORNADA'
-          : nextSaldoReserva === 0
-            ? 'QUITADA'
-            : 'PARCIAL',
+      valor_devolucao_pendente_centavos: nextDevolucaoPendente,
+      status_financeiro: nextStatusFinanceiro,
       updatedAt: ts,
     });
 
