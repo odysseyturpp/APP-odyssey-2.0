@@ -84,6 +84,44 @@ async function runTests(): Promise<void> {
 
   console.log('=== Suíte de Domínio Firebase · Odyssey Tur ===');
 
+  await test('Validação de datas, sinal e itens auxiliares da excursão', async () => {
+    const store = new InMemoryFirestoreStore({
+      uid: 'uid-master-excursion-validation',
+      email: 'odysseyturpp@gmail.com',
+      emailVerified: true,
+    });
+    const client = new OdysseyClient(store);
+    await client.getMe();
+    const base = {
+      titulo: 'Excursão de validação',
+      destino: 'Destino de Teste',
+      data_saida: '2026-10-10',
+      data_retorno: '2026-10-11',
+      id_veiculo: 'veiculo-nao-consultado',
+      qtd_base_planejada: 10,
+      preco_venda_padrao: 100,
+    };
+
+    await expectErrorCode(
+      () => client.criarExcursao({ ...base, data_saida: '2026-02-30' }),
+      'VALIDACAO_DATA',
+      'Data inexistente é rejeitada'
+    );
+    await expectErrorCode(
+      () => client.criarExcursao({ ...base, sinal_minimo_percentual: 101 }),
+      'VALIDACAO_SINAL',
+      'Percentual de sinal acima de 100 é rejeitado'
+    );
+    await expectErrorCode(
+      () => client.criarExcursao({
+        ...base,
+        servicos: [{ nome_item: 'Serviço inválido', valor_opcional_referencia: -1 }],
+      }),
+      'VALIDACAO_SERVICO',
+      'Valor negativo de serviço auxiliar é rejeitado'
+    );
+  });
+
   await test('Matemática financeira exata em centavos inteiros', async () => {
     assertEqual(toCentavos(100.1) + toCentavos(200.2), 30030, '0.1 + 0.2 sem erro de ponto flutuante');
     assertEqual(fromCentavos(30030), 300.3, 'conversão reversa para reais');
