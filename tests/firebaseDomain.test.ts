@@ -568,6 +568,7 @@ async function runTests(): Promise<void> {
       qtd_assentos_fisicos_passageiros: 8,
     });
 
+    const auditoriasAntes = (await store.listDocs('auditoria')).length;
     failAudit = true;
     await expectErrorCode(
       () => client.criarExcursao({
@@ -590,7 +591,11 @@ async function runTests(): Promise<void> {
     assertEqual((await store.listDocs('excursoes')).length, 0, 'Nenhuma excursão parcial permanece');
     assertEqual((await store.listDocs('assentos')).length, 0, 'Nenhum assento parcial permanece');
     assertEqual((await store.listDocs('_meta_contadores')).length, 0, 'Contador não é consumido em transação revertida');
-    assertEqual((await store.listDocs('auditoria')).length, 0, 'Auditoria parcial não permanece');
+    assertEqual(
+      (await store.listDocs('auditoria')).length,
+      auditoriasAntes,
+      'Falha na criação não acrescenta auditoria parcial'
+    );
   });
 
   await test('Conflito de veículo em excursões, geração de assentos e concorrência transacional de reserva', async () => {
