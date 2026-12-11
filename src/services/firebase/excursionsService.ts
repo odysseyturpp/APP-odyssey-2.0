@@ -1199,6 +1199,34 @@ export async function criarExcursao(
       motivo: `${codigo} - ${titulo}`,
       dados_depois: excDoc,
     });
+  }).catch((error: unknown) => {
+    if (error instanceof OdysseyServiceError) throw error;
+    const firebaseCode = String(
+      (error as { code?: unknown } | null)?.code || 'unknown'
+    );
+    if (firebaseCode.includes('permission-denied')) {
+      throw new OdysseyServiceError(
+        'FIRESTORE_PERMISSION_DENIED',
+        'O Firestore recusou a gravação da excursão. Nenhum registro desta transação foi confirmado; verifique a autorização e os dados enviados.',
+        { firebaseCode, operation: 'CRIAR_EXCURSAO' }
+      );
+    }
+    if (
+      firebaseCode.includes('unavailable') ||
+      firebaseCode.includes('deadline-exceeded') ||
+      firebaseCode.includes('network')
+    ) {
+      throw new OdysseyServiceError(
+        'FIRESTORE_CONNECTION_FAILED',
+        'A conexão com o Firestore falhou durante o cadastro. A operação não foi confirmada; tente novamente com a mesma sessão.',
+        { firebaseCode, operation: 'CRIAR_EXCURSAO' }
+      );
+    }
+    throw new OdysseyServiceError(
+      'FIRESTORE_TRANSACTION_FAILED',
+      'Não foi possível concluir a gravação da excursão. Nenhum registro desta transação foi confirmado.',
+      { firebaseCode, operation: 'CRIAR_EXCURSAO' }
+    );
   });
 
   if (idempotente) {
