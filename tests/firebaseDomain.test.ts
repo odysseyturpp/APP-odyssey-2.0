@@ -504,6 +504,44 @@ async function runTests(): Promise<void> {
     const contador = await store.getDoc<{ proximo_numero: number }>('_meta_contadores', 'excursoes');
     assertEqual(contador?.proximo_numero, 2, 'Reenvio concorrente não consome código sequencial adicional');
 
+    const veiculoConcorrencia = await client.salvarVeiculo({
+      nome_identificacao: 'Micro teste conflito concorrente',
+      tipo_transporte: 'MICRO_ONIBUS',
+      capacidade_legal_passageiros: 10,
+      qtd_assentos_fisicos_passageiros: 10,
+    });
+    const baseConcorrente = {
+      ...payload,
+      id_veiculo: veiculoConcorrencia.id,
+      data_saida: '2027-03-10',
+      data_retorno: '2027-03-12',
+    };
+    const concorrentes = await Promise.allSettled([
+      client.criarExcursao({
+        ...baseConcorrente,
+        chave_idempotencia: 'concorrencia-veiculo-a-20261210',
+        titulo: 'Concorrência veículo A',
+      }),
+      client.criarExcursao({
+        ...baseConcorrente,
+        chave_idempotencia: 'concorrencia-veiculo-b-20261210',
+        titulo: 'Concorrência veículo B',
+      }),
+    ]);
+    assertEqual(
+      concorrentes.filter((result) => result.status === 'fulfilled').length,
+      1,
+      'Somente uma excursão concorrente pode ocupar o mesmo veículo e período'
+    );
+    assertEqual(
+      concorrentes.filter(
+        (result) => result.status === 'rejected' &&
+          (result.reason as { code?: string })?.code === 'CONFLITO_VEICULO'
+      ).length,
+      1,
+      'A segunda criação concorrente recebe conflito de veículo'
+    );
+
     await expectErrorCode(
       () => client.criarExcursao({ ...payload, chave_idempotencia: 'data-invalida', data_saida: '2027-02-31' }),
       'VALIDACAO_DATA',
