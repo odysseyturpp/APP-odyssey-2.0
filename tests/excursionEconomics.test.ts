@@ -119,6 +119,11 @@ const tariffRevenue = calculateExcursionEconomics({
   receita_cenario_centavos: 7600, capacidade: 5, preco_passageiro_centavos: 5000,
 });
 assertEqual(tariffRevenue.receita_cenario_centavos, 7600, 'Receita usa valores reais das categorias tarifárias');
+const lapChild = calculateExcursionEconomics({
+  custos: [], passageiros_base: 10, passageiros_cenario: 11,
+  passageiros_capacidade_cenario: 10, capacidade: 10, preco_passageiro_centavos: 5000,
+});
+assertEqual(lapChild.cenario_excede_capacidade, false, 'Criança de colo sem assento não excede capacidade quando isenta');
 assertEqual(differentiated.resultado_cenario_centavos, 17000, 'Resultado desconta custos das pessoas com custo');
 assertEqual(differentiated.pessoas_custo_cenario, 8, 'Quantidade de pessoas com custo');
 assertEqual(differentiated.pagantes_cenario, 7, 'Quantidade de pagantes');

@@ -435,23 +435,51 @@ export async function buildPainelFinanceiroExcursaoData(
     (sum, d) => sum + Number(d.valor_real_centavos || 0),
     0
   );
-  // Despesa vinculada substitui o realizado manual do custo planejado.
-  const custosComDespesaVinculada = new Set(
-    activeDespesas.map((d) => String(d.id_custo_planejado || '')).filter(Boolean)
-  );
+  const despesasPorCusto = new Map<string, number>();
+  let despesasIndependentesCent = 0;
+  for (const despesa of activeDespesas) {
+    const linkedCostId = String(despesa.id_custo_planejado || '');
+    if (!linkedCostId) {
+      despesasIndependentesCent += Number(despesa.valor_real_centavos || 0);
+      continue;
+    }
+    despesasPorCusto.set(
+      linkedCostId,
+      (despesasPorCusto.get(linkedCostId) || 0) + Number(despesa.valor_real_centavos || 0)
+    );
+  }
+  const custosComDespesaVinculada = new Set(despesasPorCusto.keys());
   const custosSemDespesaVinculada = activeCustos.filter((c) => !custosComDespesaVinculada.has(c.id));
   const etapaEfetiva = (c: CustoDoc) =>
     c.etapa_custo || (Number(c.valor_realizado_centavos || 0) > 0 ? 'INCORRIDO' : 'PREVISTO');
+  const custoPlanejadoNoCenario = (c: CustoDoc) =>
+    c.tipo_custo === 'FIXO'
+      ? Number(c.valor_centavos || 0)
+      : Math.round(Number(c.valor_unitario_previsto_centavos ?? c.valor_centavos ?? 0) * Number(c.fator_quantidade ?? 1) * paxOcup);
   const custosEtapaPrevistosCent = custosSemDespesaVinculada
     .filter((c) => etapaEfetiva(c) === 'PREVISTO')
-    .reduce((s, c) => s + Number(c.valor_centavos || 0), 0);
+    .reduce((s, c) => s + custoPlanejadoNoCenario(c), 0);
   const custosEtapaContratadosCent = custosSemDespesaVinculada
     .filter((c) => etapaEfetiva(c) === 'CONTRATADO')
-    .reduce((s, c) => s + Number(c.valor_contratado_centavos ?? c.valor_centavos ?? 0), 0);
+    .reduce((s, c) => s + Number(c.valor_contratado_centavos ?? custoPlanejadoNoCenario(c)), 0);
   const custosEtapaIncorridosCent = despIncorridasCent + custosSemDespesaVinculada
     .filter((c) => etapaEfetiva(c) === 'INCORRIDO')
-    .reduce((s, c) => s + Number(c.valor_realizado_centavos ?? c.valor_centavos ?? 0), 0);
-  const custosEmProjecaoCent = custosEtapaPrevistosCent + custosEtapaContratadosCent + custosEtapaIncorridosCent;
+    .reduce((s, c) => s + Number(c.valor_realizado_centavos ?? custoPlanejadoNoCenario(c)), 0);
+  let ajusteEtapasCent = despesasIndependentesCent;
+  for (const custo of activeCustos) {
+    const planned = custoPlanejadoNoCenario(custo);
+    const linkedActual = despesasPorCusto.get(custo.id);
+    const stage = etapaEfetiva(custo);
+    const replacement = linkedActual !== undefined
+      ? linkedActual
+      : stage === 'CONTRATADO'
+        ? Number(custo.valor_contratado_centavos ?? planned)
+        : stage === 'INCORRIDO'
+          ? Number(custo.valor_realizado_centavos ?? planned)
+          : planned;
+    ajusteEtapasCent += replacement - planned;
+  }
+  const custosEmProjecaoCent = Math.max(0, orcOcupCent + ajusteEtapasCent);
   const custosRealizadosSemDespesaCent = custosSemDespesaVinculada
     .filter((c) => etapaEfetiva(c) === 'INCORRIDO')
     .reduce((sum, c) => sum + Number(c.valor_realizado_centavos ?? custoPlanejadoNoCenario(c)), 0);
@@ -462,7 +490,7 @@ export async function buildPainelFinanceiroExcursaoData(
   );
   const despPendCent = Math.max(0, despIncorridasCent - despPagasCent);
 
-  const custoFinalProjCent = Math.max(orcOcupCent, custosEmProjecaoCent);
+  const custoFinalProjCent = custosEmProjecaoCent;
   const custoPorPaxCent =
     paxOcup > 0 ? Math.round(custoFinalProjCent / paxOcup) : 0;
 

@@ -21,6 +21,7 @@ export interface ExcursionEconomicsInput {
   custos: ExcursionCostInput[];
   passageiros_base: number;
   passageiros_cenario: number;
+  passageiros_capacidade_cenario?: number;
   pessoas_custo_base?: number;
   pessoas_custo_cenario?: number;
   pagantes_cenario?: number;
@@ -42,6 +43,7 @@ export interface ExcursionEconomicsResult {
   ponto_equilibrio_passageiros: number | 'INVIAVEL';
   passageiros_base: number;
   passageiros_cenario: number;
+  passageiros_capacidade_cenario: number;
   pessoas_custo_base: number;
   pessoas_custo_cenario: number;
   pagantes_cenario: number;
@@ -69,6 +71,8 @@ export function calculateExcursionEconomics(
   const base = positiveCount(input.passageiros_base, 'passageiros_base');
   const scenario = nonNegativeInteger(input.passageiros_cenario, 'passageiros_cenario');
   const capacity = positiveCount(input.capacidade, 'capacidade');
+  const capacityScenario = nonNegativeInteger(input.passageiros_capacidade_cenario ?? scenario, 'passageiros_capacidade_cenario');
+  if (capacityScenario > scenario) throw new Error('Passageiros que contam para capacidade nao podem exceder o total.');
   if (base > capacity) {
     throw new Error('passageiros_base nao pode exceder a capacidade da excursao.');
   }
@@ -154,10 +158,11 @@ export function calculateExcursionEconomics(
       contribution > 0 ? Math.ceil(fixed / contribution) : 'INVIAVEL',
     passageiros_base: base,
     passageiros_cenario: scenario,
+    passageiros_capacidade_cenario: capacityScenario,
     pessoas_custo_base: baseCostPeople,
     pessoas_custo_cenario: scenarioCostPeople,
     pagantes_cenario: payingPeople,
     capacidade: capacity,
-    cenario_excede_capacidade: scenario > capacity,
+    cenario_excede_capacidade: capacityScenario > capacity,
   };
 }
