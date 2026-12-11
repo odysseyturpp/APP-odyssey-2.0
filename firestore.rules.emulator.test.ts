@@ -12,6 +12,7 @@ import {
   doc,
   getDoc,
   getDocs,
+  runTransaction,
   serverTimestamp,
   setDoc,
   updateDoc,
@@ -112,6 +113,99 @@ async function run() {
       email: 'ativo@example.com',
       email_verified: true,
     }).firestore();
+
+    // Exercício real da transação de criação: o sócio precisa conseguir
+    // serializar a agenda do veículo e gravar todos os documentos auxiliares.
+    await env.withSecurityRulesDisabled(async (context) => {
+      const db = context.firestore();
+      await setDoc(doc(db, 'veiculos', 'veiculo_atomic'), {
+        id: 'veiculo_atomic',
+        nome_identificacao: 'Veículo transacional',
+        tipo_transporte: 'MICRO_ONIBUS',
+        capacidade_legal_passageiros: 10,
+        qtd_assentos_fisicos_passageiros: 10,
+        status: 'ATIVO',
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      });
+    });
+    const txExcursaoId = 'exc_rules_transaction';
+    await assertSucceeds(runTransaction(activeDb, async (tx) => {
+      const veiculoRef = doc(activeDb, 'veiculos', 'veiculo_atomic');
+      const veiculoSnap = await tx.get(veiculoRef);
+      assert.ok(veiculoSnap.exists(), 'Veículo existe antes da transação');
+      const vehicleData = veiculoSnap.data();
+      const nextRevision = Number(vehicleData.revision_alocacao ?? 0) + 1;
+      tx.update(veiculoRef, {
+        excursao_alocacoes: [
+          { id_excursao: txExcursaoId, data_saida: '2027-02-09', data_retorno: '2027-02-09', status: 'ABERTA' },
+        ],
+        revision_alocacao: nextRevision,
+        updatedAt: serverTimestamp(),
+      });
+      tx.set(doc(activeDb, 'excursoes', txExcursaoId), {
+        id: txExcursaoId,
+        codigo_excursao: 'EXC-8999',
+        titulo: 'Excursão transacional no emulador',
+        destino: 'Foz do Iguaçu',
+        data_saida: '2027-02-09',
+        data_retorno: '2027-02-09',
+        id_veiculo: 'veiculo_atomic',
+        capacidade_legal_passageiros: 10,
+        qtd_assentos_fisicos_passageiros: 10,
+        qtd_minima_viabilidade: 8,
+        qtd_base_planejada: 8,
+        preco_venda_padrao_centavos: 75000,
+        status: 'ABERTA',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      tx.set(doc(activeDb, '_meta_contadores', 'excursoes'), {
+        id: 'excursoes',
+        proximo_numero: 2,
+        updatedAt: serverTimestamp(),
+      });
+      tx.set(doc(activeDb, 'assentos', 'exc_rules_transaction_ass_001'), {
+        id: 'exc_rules_transaction_ass_001',
+        id_excursao: txExcursaoId,
+        numero_assento: 1,
+        status_assento: 'LIVRE',
+        updatedAt: serverTimestamp(),
+      });
+      tx.set(doc(activeDb, 'embarques', 'emb_rules_transaction'), {
+        id: 'emb_rules_transaction',
+        id_excursao: txExcursaoId,
+        id_ponto_embarque: 'ponto_rules_valid',
+        ordem: 1,
+        updatedAt: serverTimestamp(),
+      });
+      tx.set(doc(activeDb, 'excursao_roteiro', 'rot_rules_transaction'), {
+        id: 'rot_rules_transaction',
+        id_excursao: txExcursaoId,
+        dia_numero: 1,
+        titulo_dia: 'Chegada',
+        updatedAt: serverTimestamp(),
+      });
+      tx.set(doc(activeDb, 'excursao_servicos', 'srv_rules_transaction'), {
+        id: 'srv_rules_transaction',
+        id_excursao: txExcursaoId,
+        nome_servico: 'Ingresso',
+        incluso: true,
+        updatedAt: serverTimestamp(),
+      });
+      tx.set(doc(activeDb, 'auditoria', 'aud_rules_transaction'), {
+        id: 'aud_rules_transaction',
+        usuario_id: 'usr_active',
+        usuario_uid: 'uid-active',
+        acao: 'CRIAR_EXCURSAO',
+        aba_entidade: 'EXCURSOES',
+        id_entidade: txExcursaoId,
+        data_hora: new Date().toISOString(),
+        createdAt: serverTimestamp(),
+      });
+    }));
+    await assertSucceeds(getDoc(doc(activeDb, 'excursoes', txExcursaoId)));
+    await assertSucceeds(getDoc(doc(activeDb, 'veiculos', 'veiculo_atomic')));
 
     // Usuário ativo consegue consultar e administrar registros operacionais.
     await assertSucceeds(getDoc(doc(activeDb, 'clientes', 'cliente_existente')));
