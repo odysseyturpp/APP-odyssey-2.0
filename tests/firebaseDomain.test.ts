@@ -842,6 +842,60 @@ async function runTests(): Promise<void> {
     assertEqual(painel.custo_final_projetado, 770, 'Custo final projetado considera o realizado consolidado');
     assertEqual(painel.fluxo_caixa_efetivo, 80, 'Fluxo de caixa efetivo = 200 - 120');
 
+    const stagedCost = await client.salvarCustoExcursao({
+      id_excursao: exc1Id,
+      categoria: 'HOSPEDAGEM',
+      grupo_categoria: 'PERNOITE_ALIMENTACAO_EQUIPE',
+      descricao: 'Hospedagem prevista da equipe',
+      tipo_custo: 'FIXO',
+      valor_unitario_previsto: 50,
+      etapa_custo: 'PREVISTO',
+    });
+    const stagedCostId = String((stagedCost.custo as { id: string }).id);
+    const contractedCost = await client.salvarCustoExcursao({
+      id: stagedCostId,
+      id_excursao: exc1Id,
+      categoria: 'HOSPEDAGEM',
+      grupo_categoria: 'PERNOITE_ALIMENTACAO_EQUIPE',
+      descricao: 'Hospedagem contratada da equipe',
+      tipo_custo: 'FIXO',
+      valor_unitario_previsto: 50,
+      valor_contratado: 45,
+      etapa_custo: 'CONTRATADO',
+    });
+    assertEqual((contractedCost.custo as { etapa_custo: string }).etapa_custo, 'CONTRATADO', 'Custo avança para contratado com valor formalizado');
+    await expectErrorCode(
+      () => client.salvarCustoExcursao({
+        id: stagedCostId, id_excursao: exc1Id, categoria: 'HOSPEDAGEM',
+        grupo_categoria: 'PERNOITE_ALIMENTACAO_EQUIPE', descricao: 'Tentativa de retrocesso',
+        tipo_custo: 'FIXO', valor_unitario_previsto: 50, etapa_custo: 'PREVISTO',
+      }),
+      'TRANSICAO_CUSTO_INVALIDA',
+      'Etapa de custo não pode retroceder sem ajuste auditado'
+    );
+    await expectErrorCode(
+      () => client.salvarCustoExcursao({
+        id_excursao: exc1Id, categoria: 'HOSPEDAGEM',
+        grupo_categoria: 'PERNOITE_ALIMENTACAO_EQUIPE', descricao: 'Contratação sem valor',
+        tipo_custo: 'FIXO', valor_unitario_previsto: 50, etapa_custo: 'CONTRATADO',
+      }),
+      'VALOR_CONTRATADO_OBRIGATORIO',
+      'Contratação exige valor contratado'
+    );
+    const incurredCost = await client.salvarCustoExcursao({
+      id: stagedCostId,
+      id_excursao: exc1Id,
+      categoria: 'HOSPEDAGEM',
+      grupo_categoria: 'PERNOITE_ALIMENTACAO_EQUIPE',
+      descricao: 'Hospedagem realizada da equipe',
+      tipo_custo: 'FIXO',
+      valor_unitario_previsto: 50,
+      valor_contratado: 45,
+      valor_realizado: 42,
+      etapa_custo: 'INCORRIDO',
+    });
+    assertEqual((incurredCost.custo as { etapa_custo: string }).etapa_custo, 'INCORRIDO', 'Custo avança para incorrido com valor realizado');
+
     const excMeta = await client.criarExcursao({
       titulo: 'Teste base de viabilidade',
       destino: 'Atibaia',
