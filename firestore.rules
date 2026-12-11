@@ -693,7 +693,7 @@ service cloud.firestore {
       return data.keys().hasAll(['id', 'id_origem', 'tipo_origem', 'valor_centavos', 'status_pagamento', 'createdAt', 'updatedAt']) &&
         data.keys().hasOnly([
           'id', 'id_origem', 'tipo_origem', 'id_cliente', 'id_excursao',
-          'valor_centavos', 'taxa_operadora_centavos', 'valor_liquido_centavos',
+          'valor_centavos', 'taxa_operadora_centavos', 'valor_liquido_centavos', 'valor_estornado_centavos',
           'qtd_parcelas_maquininha', 'situacao_liquidacao', 'data_prevista_liquidacao',
           'data_liquidacao_efetiva', 'forma_pagamento', 'status_pagamento', 'data_pagamento',
           'referencia_externa', 'observacoes', 'chave_idempotencia', 'createdAt', 'updatedAt'
@@ -706,6 +706,7 @@ service cloud.firestore {
         data.valor_centavos is int && data.valor_centavos > 0 &&
         isOptIntNonNeg(data, 'taxa_operadora_centavos') &&
         isOptIntNonNeg(data, 'valor_liquido_centavos') &&
+        isOptIntNonNeg(data, 'valor_estornado_centavos') &&
         isOptIntNonNeg(data, 'qtd_parcelas_maquininha') &&
         isOptStr(data, 'situacao_liquidacao', 30) &&
         isOptStr(data, 'data_prevista_liquidacao', 40) &&
@@ -1863,7 +1864,7 @@ service cloud.firestore {
         (existing().status_pagamento != 'ESTORNADO' || isAdmin()) && (
           isAdmin() ||
           incoming().diff(existing()).affectedKeys().hasOnly([
-            'taxa_operadora_centavos', 'valor_liquido_centavos', 'qtd_parcelas_maquininha',
+            'taxa_operadora_centavos', 'valor_liquido_centavos', 'valor_estornado_centavos', 'qtd_parcelas_maquininha',
             'situacao_liquidacao', 'data_prevista_liquidacao', 'data_liquidacao_efetiva',
             'status_pagamento', 'data_pagamento', 'forma_pagamento', 'referencia_externa',
             'observacoes', 'updatedAt'
