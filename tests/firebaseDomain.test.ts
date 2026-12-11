@@ -709,7 +709,7 @@ async function runTests(): Promise<void> {
       preco_venda_padrao: 100,
       status: 'PLANEJAMENTO',
     });
-    await client.salvarCustoExcursao({
+    const custoMeta = await client.salvarCustoExcursao({
       id_excursao: excMeta.excursao.id,
       categoria: 'Transporte',
       grupo_categoria: 'TRANSPORTE',
@@ -717,6 +717,7 @@ async function runTests(): Promise<void> {
       tipo_custo: 'FIXO',
       valor_unitario_previsto: 100,
     });
+    const custoMetaId = String((custoMeta as { custo: { id: string } }).custo.id);
     await client.salvarCustoExcursao({
       id_excursao: excMeta.excursao.id,
       categoria: 'Ingresso',
@@ -728,6 +729,42 @@ async function runTests(): Promise<void> {
     const painelMeta = await client.painelFinanceiroExcursao(excMeta.excursao.id);
     assertEqual(painelMeta.orcamento_atualizado_meta, 140, 'Orçamento usa meta mínima (4), não base planejada (8)');
     assertEqual(painelMeta.custo_variavel_unitario, 10, 'Custo variável unitário preservado no painel');
+
+    await expectErrorCode(
+      () => client.atualizarExcursao({
+        id_excursao: excMeta.excursao.id,
+        qtd_minima_viabilidade: 11,
+      }),
+      'VALIDACAO_CAPACIDADE',
+      'Rejeita meta mínima acima da capacidade legal'
+    );
+    await expectErrorCode(
+      () => client.salvarCustoExcursao({
+        id_excursao: excMeta.excursao.id,
+        id: custoMetaId,
+        categoria: 'Transporte',
+        grupo_categoria: 'TRANSPORTE',
+        descricao: 'Tentativa de custo realizado negativo',
+        tipo_custo: 'FIXO',
+        valor_unitario_previsto: 100,
+        valor_realizado: -1,
+      }),
+      'VALIDACAO_CUSTO',
+      'Rejeita valor realizado negativo no serviço'
+    );
+    await expectErrorCode(
+      () => client.salvarCustoExcursao({
+        id_excursao: exc1Id,
+        id: custoMetaId,
+        categoria: 'Transporte',
+        grupo_categoria: 'TRANSPORTE',
+        descricao: 'Tentativa de mover custo entre excursões',
+        tipo_custo: 'FIXO',
+        valor_unitario_previsto: 100,
+      }),
+      'CUSTO_NAO_PERTENCE_EXCURSAO',
+      'Impede sobrescrever custo de outra excursão'
+    );
 
     const simulacaoValida = await client.criarSimulacaoOcupacao({
       id_excursao: exc1Id,
