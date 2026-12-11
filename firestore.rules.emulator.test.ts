@@ -214,6 +214,38 @@ async function run() {
     await assertSucceeds(getDoc(doc(activeDb, 'excursoes', txExcursaoId)));
     await assertSucceeds(getDoc(doc(activeDb, 'veiculos', 'veiculo_atomic')));
 
+    // A reserva cancelada mantém multa, saldo de multa e devolução pendente separados.
+    await env.withSecurityRulesDisabled(async (context) => {
+      await setDoc(doc(context.firestore(), 'reservas', 'res_cancel_refund'), {
+        id: 'res_cancel_refund',
+        codigo_reserva: 'RES-8999',
+        id_excursao: txExcursaoId,
+        id_cliente_titular: 'cliente_existente',
+        quantidade_assentos: 1,
+        valor_liquido_centavos: 10000,
+        valor_pago_centavos: 7500,
+        saldo_pendente_centavos: 2500,
+        status_reserva: 'CONFIRMADA',
+        status_financeiro: 'PARCIAL',
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      });
+    });
+    await assertSucceeds(updateDoc(doc(activeDb, 'reservas', 'res_cancel_refund'), {
+      status_reserva: 'CANCELADA',
+      regra_cancelamento_aplicada: 'MULTA_FIXA',
+      valor_multa_retida_centavos: 5000,
+      valor_devolucao_pendente_centavos: 2500,
+      motivo_cancelamento: 'Cancelamento de teste com devolução',
+      saldo_pendente_centavos: 0,
+      status_financeiro: 'DEVOLUCAO_PENDENTE',
+      updatedAt: serverTimestamp(),
+    }));
+    await assertFails(updateDoc(doc(activeDb, 'reservas', 'res_cancel_refund'), {
+      valor_devolucao_pendente_centavos: -1,
+      updatedAt: serverTimestamp(),
+    }));
+
     // Usuário ativo consegue consultar e administrar registros operacionais.
     await assertSucceeds(getDoc(doc(activeDb, 'clientes', 'cliente_existente')));
     await assertSucceeds(getDocs(collection(activeDb, 'clientes')));
