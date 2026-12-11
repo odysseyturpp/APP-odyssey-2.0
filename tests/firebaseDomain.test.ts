@@ -641,6 +641,18 @@ async function runTests(): Promise<void> {
       valor_pago: 120,
       forma_pagamento: 'PIX',
     });
+    await expectErrorCode(
+      () => client.salvarDespesa({
+        id: String((desp.despesa as { id: string }).id),
+        id_excursao: exc1Id,
+        id_fornecedor: forn.id,
+        categoria: 'FRETAMENTO',
+        descricao: 'Redução inválida após pagamento',
+        valor_obrigacao: 100,
+      }),
+      'VALOR_INFERIOR_AO_PAGO',
+      'Impede reduzir obrigação abaixo do total já pago'
+    );
 
     const custoPlanejado = await client.salvarCustoExcursao({
       id_excursao: exc1Id,
