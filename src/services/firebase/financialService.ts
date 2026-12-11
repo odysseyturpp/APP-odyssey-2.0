@@ -1077,13 +1077,17 @@ export async function salvarDespesa(
   payload: SalvarDespesaPayload
 ): Promise<Record<string, unknown>> {
   const { actor } = await requireAuthenticatedActor(store, 'financeiro:despesas');
-  const valorCent = toCentavos(payload.valor_obrigacao);
-  if (valorCent < 0) {
+  if (
+    typeof payload.valor_obrigacao !== 'number' ||
+    !Number.isFinite(payload.valor_obrigacao) ||
+    payload.valor_obrigacao < 0
+  ) {
     throw new OdysseyServiceError(
       'VALIDACAO_VALOR',
-      'O valor da despesa não pode ser negativo.'
+      'O valor da despesa deve ser um número válido maior ou igual a zero.'
     );
   }
+  const valorCent = toCentavos(payload.valor_obrigacao);
   const existing = payload.id
     ? await store.getDoc<DespesaDoc>('despesas', payload.id)
     : null;
@@ -1091,13 +1095,48 @@ export async function salvarDespesa(
     throw new OdysseyServiceError('NAO_ENCONTRADO', 'Despesa não encontrada.');
   }
 
+  const targetExcursaoId = cleanText(
+    payload.id_excursao ?? existing?.id_excursao,
+    128
+  );
+  const targetCustoId = cleanText(
+    payload.id_custo_planejado ?? existing?.id_custo_planejado,
+    128
+  );
+  if (targetExcursaoId) {
+    const excursao = await store.getDoc('excursoes', targetExcursaoId);
+    if (!excursao) {
+      throw new OdysseyServiceError('EXCURSAO_NAO_ENCONTRADA', 'A excursão vinculada à despesa não existe.');
+    }
+  }
+  if (targetCustoId) {
+    const custo = await store.getDoc<{ id: string; id_excursao: string }>('custos', targetCustoId);
+    if (!custo || !targetExcursaoId || custo.id_excursao !== targetExcursaoId) {
+      throw new OdysseyServiceError(
+        'CUSTO_NAO_PERTENCE_EXCURSAO',
+        'O custo planejado deve pertencer à mesma excursão vinculada à despesa.'
+      );
+    }
+  }
+  if (
+    existing &&
+    Number(existing.valor_pago_centavos || 0) > 0 &&
+    (targetExcursaoId !== String(existing.id_excursao || '') ||
+      targetCustoId !== String(existing.id_custo_planejado || ''))
+  ) {
+    throw new OdysseyServiceError(
+      'VINCULO_DESPESA_COM_PAGAMENTO',
+      'Não é permitido alterar a excursão ou o custo vinculado após existir pagamento registrado.'
+    );
+  }
+
   const id = existing?.id || generateId('dsp');
   const ts = store.serverTimestampValue();
   const docData: DespesaDoc = {
     id,
-    id_excursao: cleanText(payload.id_excursao, 128),
+    id_excursao: targetExcursaoId,
     id_fornecedor: cleanText(payload.id_fornecedor, 128),
-    id_custo_planejado: cleanText(payload.id_custo_planejado, 128),
+    id_custo_planejado: targetCustoId,
     tipo_custo: 'VARIAVEL',
     categoria: cleanText(payload.categoria, 80),
     descricao: cleanText(payload.descricao, 300),
