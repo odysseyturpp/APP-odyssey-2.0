@@ -718,6 +718,17 @@ async function runTests(): Promise<void> {
       valor_unitario_previsto: 100,
     });
     const custoMetaId = String((custoMeta as { custo: { id: string } }).custo.id);
+    await expectErrorCode(
+      () => client.salvarDespesa({
+        id_excursao: exc1Id,
+        id_custo_planejado: custoMetaId,
+        categoria: 'TRANSPORTE',
+        descricao: 'Vínculo cruzado inválido',
+        valor_obrigacao: 100,
+      }),
+      'CUSTO_NAO_PERTENCE_EXCURSAO',
+      'Impede vincular despesa a custo de outra excursão'
+    );
     await client.salvarCustoExcursao({
       id_excursao: excMeta.excursao.id,
       categoria: 'Ingresso',
