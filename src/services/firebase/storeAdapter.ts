@@ -24,18 +24,9 @@ import {
 } from '../../lib/firebase';
 import type { AuthUsuario, PermissaoSistema } from '../../types/odyssey';
 
-export class OdysseyServiceError extends Error {
-  public readonly code: string;
-  public readonly status?: number;
-  public readonly details?: unknown;
+import { OdysseyServiceError } from '../../shared/errors/odysseyServiceError';
 
-  constructor(code: string, message: string, details?: unknown) {
-    super(message);
-    this.name = 'OdysseyServiceError';
-    this.code = code;
-    this.details = details;
-  }
-}
+export { OdysseyServiceError };
 
 export interface StoreWhereFilter {
   field: string;
