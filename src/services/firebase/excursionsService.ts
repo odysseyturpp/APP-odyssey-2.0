@@ -937,6 +937,34 @@ export async function criarExcursao(
       'A quantidade de itens auxiliares excede o limite seguro de gravação da excursão.'
     );
   }
+  const sinalMinimoPercentual = Number(payload.sinal_minimo_percentual ?? 30);
+  if (!Number.isFinite(sinalMinimoPercentual) || sinalMinimoPercentual < 0 || sinalMinimoPercentual > 100) {
+    throw new OdysseyServiceError('VALIDACAO_SINAL', 'O percentual de sinal deve ficar entre 0 e 100.');
+  }
+  for (const item of payload.embarques || []) {
+    if (item.excluir || !cleanText(item.id_ponto_embarque, 128)) continue;
+    const ordem = Number(item.ordem_parada ?? 1);
+    const tolerancia = Number(item.tolerancia_minutos ?? 10);
+    if (!Number.isInteger(ordem) || ordem < 1 || ordem > 100 || !Number.isInteger(tolerancia) || tolerancia < 0) {
+      throw new OdysseyServiceError('VALIDACAO_EMBARQUE', 'Revise a ordem e a tolerância dos pontos de embarque.');
+    }
+  }
+  for (const item of payload.roteiro || []) {
+    const dia = Number(item.dia_numero ?? 1);
+    const ordem = Number(item.ordem_no_dia ?? 1);
+    const tituloDia = cleanText(item.titulo_atividade ?? item.titulo_dia ?? 'Atividade', 180);
+    if (!Number.isInteger(dia) || dia < 1 || dia > 60 || !Number.isInteger(ordem) || ordem < 1 || !tituloDia) {
+      throw new OdysseyServiceError('VALIDACAO_ROTEIRO', 'Revise o dia, a ordem e o título dos itens do roteiro.');
+    }
+  }
+  for (const item of payload.servicos || []) {
+    const valor = Number(item.valor_opcional_referencia ?? item.valor_adicional ?? 0);
+    const ordem = Number(item.ordem_exibicao ?? 1);
+    const nome = cleanText(item.nome_item ?? item.nome_servico ?? 'Serviço', 180);
+    if (!Number.isFinite(valor) || valor < 0 || !Number.isInteger(ordem) || ordem < 1 || !nome) {
+      throw new OdysseyServiceError('VALIDACAO_SERVICO', 'Revise o nome, a ordem e o valor dos serviços da excursão.');
+    }
+  }
   if (!titulo || !destino || !dataSaida || !payload.id_veiculo) {
     throw new OdysseyServiceError(
       'VALIDACAO_OBRIGATORIA',
@@ -1040,7 +1068,7 @@ export async function criarExcursao(
     const qtdMinima = Math.trunc(Number(
       payload.qtd_minima_viabilidade ?? payload.qtd_base_planejada ?? capLegal
     ));
-    const qtdBase = Math.trunc(Number(payload.qtd_base_planejada || capLegal));
+    const qtdBase = Math.trunc(Number(payload.qtd_base_planejada ?? capLegal));
     if (
       !Number.isInteger(qtdMinima) || qtdMinima < 1 || qtdMinima > capLegal ||
       !Number.isInteger(qtdBase) || qtdBase < 1 || qtdBase > capLegal
@@ -1096,7 +1124,7 @@ export async function criarExcursao(
       qtd_base_planejada: qtdBase,
       cidades_roteiro: sanitizeCidadesRoteiro(payload.cidades_roteiro),
       preco_venda_padrao_centavos: precoCentavos,
-      sinal_minimo_percentual: Number(payload.sinal_minimo_percentual ?? 30),
+      sinal_minimo_percentual: sinalMinimoPercentual,
       data_limite_quitacao: cleanText(payload.data_limite_quitacao, 24),
       chave_idempotencia: chaveIdempotencia,
       status: payload.status || 'ABERTA',
@@ -1146,7 +1174,7 @@ export async function criarExcursao(
         id: itemId,
         id_excursao: excId,
         id_ponto_embarque: cleanText(raw.id_ponto_embarque, 128),
-        ordem: Math.min(100, Math.max(1, Math.trunc(Number(raw.ordem_parada ?? 1)))),
+        ordem: Math.trunc(Number(raw.ordem_parada ?? 1)),
         horario_previsto: cleanText(raw.horario_embarque, 24),
         tolerancia_minutos: Math.max(0, Math.trunc(Number(raw.tolerancia_minutos ?? 10))),
         observacoes: cleanText(raw.orientacao_local, 500),
@@ -1159,7 +1187,7 @@ export async function criarExcursao(
       await tx.setDoc('excursao_roteiro', itemId, {
         id: itemId,
         id_excursao: excId,
-        dia_numero: Math.min(60, Math.max(1, Math.trunc(Number(raw.dia_numero || 1)))),
+        dia_numero: Math.trunc(Number(raw.dia_numero ?? 1)),
         titulo_dia: cleanText(raw.titulo_atividade ?? raw.titulo_dia ?? 'Atividade', 180),
         descricao_atividades: cleanText(raw.descricao_detalhada ?? raw.descricao_atividades ?? '', 2000),
         horario_referencia: cleanText(raw.hora_inicio ?? raw.horario_referencia ?? '', 40),
@@ -1184,7 +1212,7 @@ export async function criarExcursao(
         categoria_servico: cleanText(raw.categoria_servico || 'GERAL', 60),
         nome_servico: cleanText(raw.nome_item ?? raw.nome_servico ?? 'Serviço', 180),
         incluso: Boolean(raw.esta_incluido ?? raw.incluso ?? true),
-        valor_adicional_centavos: Math.max(0, toCentavos(raw.valor_opcional_referencia ?? raw.valor_adicional ?? 0)),
+        valor_adicional_centavos: toCentavos(raw.valor_opcional_referencia ?? raw.valor_adicional ?? 0),
         ordem_exibicao: Math.max(1, Math.trunc(Number(raw.ordem_exibicao || 1))),
         observacoes: cleanText(raw.observacoes, 500),
         status: cleanText(raw.status || 'ATIVO', 30),
