@@ -749,12 +749,6 @@ export async function trocarAssento(
 ): Promise<Record<string, unknown>> {
   const { actor } = await requireAuthenticatedActor(store, 'reservas:escrever');
 
-  const partList = await store.listDocs<Record<string, unknown>>('participantes', {
-    filters: [{ field: 'id_excursao', op: '==', value: '' }],
-    limitCount: 1,
-  }).catch(() => []);
-  void partList;
-
   const rpPre = await store.getDoc<ReservaPassageiroDoc>(
     'reserva_passageiros',
     payload.id_reserva_passageiro
