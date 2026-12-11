@@ -83,9 +83,38 @@ export interface ExcursaoDoc {
   descricao_comercial?: string;
   regras_cancelamento?: string;
   chave_idempotencia?: string;
+  fingerprint_idempotencia?: string;
   status: string;
   createdAt?: string;
   updatedAt?: string;
+}
+
+function stableSerialize(value: unknown): string {
+  if (Array.isArray(value)) {
+    return `[${value.map((item) => stableSerialize(item)).join(',')}]`;
+  }
+  if (value && typeof value === 'object') {
+    const entries = Object.entries(value as Record<string, unknown>)
+      .filter(([, item]) => item !== undefined)
+      .sort(([a], [b]) => a.localeCompare(b));
+    return `{${entries.map(([key, item]) => `${JSON.stringify(key)}:${stableSerialize(item)}`).join(',')}}`;
+  }
+  return JSON.stringify(value) ?? 'null';
+}
+
+function assertMatchingIdempotencyFingerprint(
+  existing: ExcursaoDoc,
+  fingerprint: string
+): void {
+  if (
+    existing.fingerprint_idempotencia &&
+    existing.fingerprint_idempotencia !== fingerprint
+  ) {
+    throw new OdysseyServiceError(
+      'IDEMPOTENCIA_CONFLITO',
+      'A chave de idempotência já foi utilizada com dados diferentes.'
+    );
+  }
 }
 
 function sanitizeCidadesRoteiro(
@@ -997,12 +1026,16 @@ export async function criarExcursao(
   }
 
   const chaveIdempotencia = cleanText(payload.chave_idempotencia, 160);
+  const fingerprintIdempotencia = chaveIdempotencia
+    ? await sha256Hex(stableSerialize(payload))
+    : '';
   const excId = chaveIdempotencia
     ? `exc_${await sha256Hex(chaveIdempotencia)}`
     : generateId('exc');
   if (chaveIdempotencia) {
     const duplicate = await store.getDoc<ExcursaoDoc>('excursoes', excId);
     if (duplicate) {
+      assertMatchingIdempotencyFingerprint(duplicate, fingerprintIdempotencia);
       const detail = await detalharExcursao(store, excId);
       return { ...detail, idempotente: true };
     }
@@ -1042,6 +1075,7 @@ export async function criarExcursao(
     if (chaveIdempotencia) {
       const duplicate = await tx.getDoc<ExcursaoDoc>('excursoes', excId);
       if (duplicate) {
+        assertMatchingIdempotencyFingerprint(duplicate, fingerprintIdempotencia);
         idempotente = true;
         return;
       }
@@ -1163,6 +1197,7 @@ export async function criarExcursao(
       sinal_minimo_percentual: Number(payload.sinal_minimo_percentual ?? 30),
       data_limite_quitacao: cleanText(payload.data_limite_quitacao, 24),
       chave_idempotencia: chaveIdempotencia,
+      ...(fingerprintIdempotencia ? { fingerprint_idempotencia: fingerprintIdempotencia } : {}),
       status: payload.status || 'ABERTA',
     };
 
