@@ -1089,7 +1089,7 @@ export async function criarExcursao(
         'A meta mínima e a quantidade base planejada devem ficar entre 1 e a capacidade legal.'
       );
     }
-    if (3 + qtdFisicos + quantidadeAuxiliar > 500) {
+    if (4 + qtdFisicos + quantidadeAuxiliar > 500) {
       throw new OdysseyServiceError(
         'LIMITE_DOCUMENTOS',
         'A quantidade de assentos e itens auxiliares excede o limite de gravação do Firestore.'
