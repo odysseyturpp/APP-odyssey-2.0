@@ -1141,6 +1141,36 @@ export async function atualizarExcursao(
     );
   }
 
+  const capacidadeValidada = Number(
+    payload.capacidade_legal_passageiros ?? existing.capacidade_legal_passageiros
+  );
+  const basePlanejadaValidada = Number(
+    payload.qtd_base_planejada ?? existing.qtd_base_planejada ?? capacidadeValidada
+  );
+  const metaMinimaValidada = Number(
+    payload.qtd_minima_viabilidade ??
+      payload.qtd_base_planejada ??
+      existing.qtd_minima_viabilidade ??
+      existing.qtd_base_planejada ??
+      capacidadeValidada
+  );
+  if (
+    !Number.isSafeInteger(capacidadeValidada) ||
+    capacidadeValidada < 1 ||
+    capacidadeValidada > 200 ||
+    !Number.isSafeInteger(basePlanejadaValidada) ||
+    basePlanejadaValidada < 1 ||
+    basePlanejadaValidada > capacidadeValidada ||
+    !Number.isSafeInteger(metaMinimaValidada) ||
+    metaMinimaValidada < 1 ||
+    metaMinimaValidada > capacidadeValidada
+  ) {
+    throw new OdysseyServiceError(
+      'VALIDACAO_CAPACIDADE',
+      'Capacidade, base planejada e meta mínima devem ser inteiros entre 1 e a capacidade legal de passageiros.'
+    );
+  }
+
   const targetVeiculoId = cleanText(
     payload.id_veiculo || existing.id_veiculo,
     128
@@ -1202,30 +1232,9 @@ export async function atualizarExcursao(
       payload.observacoes_regras_especificas ?? existing.observacoes_regras_especificas,
       2000
     ),
-    capacidade_legal_passageiros: Math.max(
-      1,
-      Math.trunc(
-        Number(payload.capacidade_legal_passageiros ?? existing.capacidade_legal_passageiros)
-      )
-    ),
-    qtd_base_planejada: Math.max(
-      1,
-      Math.trunc(
-        Number(payload.qtd_base_planejada ?? existing.qtd_base_planejada ?? existing.capacidade_legal_passageiros)
-      )
-    ),
-    qtd_minima_viabilidade: Math.max(
-      1,
-      Math.trunc(
-        Number(
-          payload.qtd_minima_viabilidade ??
-            payload.qtd_base_planejada ??
-            existing.qtd_minima_viabilidade ??
-            existing.qtd_base_planejada ??
-            existing.capacidade_legal_passageiros
-        )
-      )
-    ),
+    capacidade_legal_passageiros: capacidadeValidada,
+    qtd_base_planejada: basePlanejadaValidada,
+    qtd_minima_viabilidade: metaMinimaValidada,
     ...(payload.cidades_roteiro !== undefined
       ? { cidades_roteiro: sanitizeCidadesRoteiro(payload.cidades_roteiro) }
       : {}),
@@ -1547,6 +1556,22 @@ export async function salvarCustoExcursao(
     throw new OdysseyServiceError('NAO_ENCONTRADO', 'Excursão não encontrada.');
   }
 
+  if (
+    typeof payload.valor_unitario_previsto !== 'number' ||
+    !Number.isFinite(payload.valor_unitario_previsto) ||
+    payload.valor_unitario_previsto < 0
+  ) {
+    throw new OdysseyServiceError(
+      'VALIDACAO_CUSTO',
+      'O valor unitário previsto deve ser um número válido maior ou igual a zero.'
+    );
+  }
+  if (!['FIXO', 'VARIAVEL_PASSAGEIRO'].includes(payload.tipo_custo)) {
+    throw new OdysseyServiceError(
+      'VALIDACAO_CUSTO',
+      'Tipo de custo inválido.'
+    );
+  }
   const unitCent = toCentavos(payload.valor_unitario_previsto);
   if (unitCent < 0) {
     throw new OdysseyServiceError(
@@ -1585,12 +1610,36 @@ export async function salvarCustoExcursao(
     );
   }
   const totalCent = Math.round(unitCent * fator);
+  if (
+    payload.valor_realizado !== undefined &&
+    payload.valor_realizado !== null &&
+    (typeof payload.valor_realizado !== 'number' ||
+      !Number.isFinite(payload.valor_realizado) ||
+      payload.valor_realizado < 0)
+  ) {
+    throw new OdysseyServiceError(
+      'VALIDACAO_CUSTO',
+      'O valor realizado deve ser um número válido maior ou igual a zero.'
+    );
+  }
   const realizadoCent =
     payload.valor_realizado !== undefined && payload.valor_realizado !== null
-      ? Math.max(0, toCentavos(payload.valor_realizado))
+      ? toCentavos(payload.valor_realizado)
       : 0;
 
   const id = payload.id ? cleanText(payload.id, 128) : generateId('cst');
+  if (!id) {
+    throw new OdysseyServiceError('VALIDACAO_CUSTO', 'Identificador do custo inválido.');
+  }
+  if (payload.id) {
+    const existingCost = await store.getDoc<CustoDoc>('custos', id);
+    if (!existingCost || existingCost.id_excursao !== exc.id) {
+      throw new OdysseyServiceError(
+        'CUSTO_NAO_PERTENCE_EXCURSAO',
+        'O custo informado não pertence a esta excursão.'
+      );
+    }
+  }
   const docData: CustoDoc = {
     id,
     id_excursao: exc.id,
