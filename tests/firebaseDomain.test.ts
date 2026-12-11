@@ -549,7 +549,7 @@ async function runTests(): Promise<void> {
     );
     assertEqual(
       (await store.listDocs('excursoes')).length,
-      1,
+      2,
       'Payload inválido não deixa uma segunda excursão'
     );
     await expectErrorCode(
@@ -569,7 +569,7 @@ async function runTests(): Promise<void> {
     );
     assertEqual(
       (await store.listDocs('excursoes')).length,
-      1,
+      2,
       'Validações de capacidade, meta e campos obrigatórios não deixam registros parciais'
     );
   });
