@@ -368,6 +368,16 @@ export async function registrarPagamento(
       limitCount: 2,
     });
     if (dup[0]) {
+      if (
+        dup[0].id_origem !== payload.id_reserva ||
+        dup[0].valor_centavos !== valorBrutoCent ||
+        dup[0].taxa_operadora_centavos !== taxaCent
+      ) {
+        throw new OdysseyServiceError(
+          'CHAVE_IDEMPOTENCIA_REUTILIZADA',
+          'A chave de idempotência já foi utilizada com dados diferentes.'
+        );
+      }
       return { idempotente: true, pagamento: dup[0] };
     }
   }
@@ -1258,6 +1268,15 @@ export async function pagarDespesa(
       limitCount: 2,
     });
     if (dup[0]) {
+      if (
+        dup[0].id_despesa !== payload.id_despesa ||
+        Number(dup[0].valor_centavos) !== valorCent
+      ) {
+        throw new OdysseyServiceError(
+          'CHAVE_IDEMPOTENCIA_REUTILIZADA',
+          'A chave de idempotência já foi utilizada com dados diferentes.'
+        );
+      }
       return { idempotente: true, pagamento_despesa: dup[0] };
     }
   }
