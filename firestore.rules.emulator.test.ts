@@ -70,6 +70,22 @@ async function run() {
       email_verified: true,
     }).firestore();
 
+    // O controle de concorrência usa revisão monotônica no documento do veículo.
+    await assertSucceeds(setDoc(doc(activeDb, 'veiculos', 'veiculo_agenda_revision'), {
+      id: 'veiculo_agenda_revision',
+      nome_identificacao: 'Veículo teste agenda',
+      tipo_transporte: 'MICRO_ONIBUS',
+      capacidade_legal_passageiros: 10,
+      qtd_assentos_fisicos_passageiros: 10,
+      status: 'ATIVO',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    }));
+    await assertSucceeds(updateDoc(doc(activeDb, 'veiculos', 'veiculo_agenda_revision'), {
+      agenda_revision: 1,
+      updatedAt: serverTimestamp(),
+    }));
+
     // Usuário ativo consegue consultar e administrar registros operacionais.
     await assertSucceeds(getDoc(doc(activeDb, 'clientes', 'cliente_existente')));
     await assertSucceeds(getDocs(collection(activeDb, 'clientes')));
