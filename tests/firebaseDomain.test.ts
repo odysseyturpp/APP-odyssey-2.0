@@ -997,6 +997,52 @@ async function runTests(): Promise<void> {
     assertEqual(painel.custo_final_projetado, 770, 'Custo final projetado considera o realizado consolidado');
     assertEqual(painel.fluxo_caixa_efetivo, -45, 'Fluxo de caixa efetivo = 75 - 120');
 
+    const reservaCancelada = await client.cancelarReserva({
+      id_reserva: winner.reserva.id,
+      motivo_cancelamento: 'Cancelamento após pagamento parcial e estornos',
+      regra_cancelamento_aplicada: 'MULTA_FIXA',
+      valor_multa_retida: 50,
+    });
+    const reservaCanceladaDoc = reservaCancelada.reserva as {
+      valor_pago_centavos: number;
+      saldo_pendente_centavos: number;
+      valor_devolucao_pendente_centavos: number;
+      status_financeiro: string;
+    };
+    assertEqual(reservaCanceladaDoc.valor_pago_centavos, 75, 'Cancelamento preserva o valor líquido já pago');
+    assertEqual(reservaCanceladaDoc.saldo_pendente_centavos, 0, 'Multa já está coberta pelo valor recebido');
+    assertEqual(reservaCanceladaDoc.valor_devolucao_pendente_centavos, 25, 'Diferença acima da multa vira devolução pendente');
+    assertEqual(reservaCanceladaDoc.status_financeiro, 'DEVOLUCAO_PENDENTE', 'Reserva sinaliza devolução pendente');
+
+    await client.estornarPagamento({
+      id_pagamento: pagId,
+      chave_idempotencia: 'est-cancel-refund',
+      valor_estorno: 25,
+      motivo_estorno: 'Devolução do excedente após cancelamento',
+      forma_devolucao: 'PIX',
+    });
+    const reservaAposDevolucao = await client.detalharReserva(winner.reserva.id);
+    const reservaAposDevolucaoDoc = reservaAposDevolucao.reserva as {
+      valor_pago_centavos: number;
+      saldo_pendente_centavos: number;
+      valor_devolucao_pendente_centavos: number;
+      status_financeiro: string;
+    };
+    assertEqual(reservaAposDevolucaoDoc.valor_pago_centavos, 50, 'Devolução preserva somente o valor da multa');
+    assertEqual(reservaAposDevolucaoDoc.valor_devolucao_pendente_centavos, 0, 'Devolução pendente é liquidada');
+    assertEqual(reservaAposDevolucaoDoc.status_financeiro, 'QUITADA', 'Multa retida fica financeiramente quitada');
+    await expectErrorCode(
+      () => client.estornarPagamento({
+        id_pagamento: pagId,
+        chave_idempotencia: 'est-cancel-excess',
+        valor_estorno: 1,
+        motivo_estorno: 'Tentativa de devolver multa retida',
+        forma_devolucao: 'PIX',
+      }),
+      'ESTORNO_EXCEDE_DEVOLUCAO_PENDENTE',
+      'Não permite devolver o valor retido como multa'
+    );
+
     const stagedCost = await client.salvarCustoExcursao({
       id_excursao: exc1Id,
       categoria: 'HOSPEDAGEM',
