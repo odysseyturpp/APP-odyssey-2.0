@@ -380,9 +380,8 @@ export async function registrarPagamento(
   }
 
   const [parcelasExistentes, assentosReserva, receitasReserva] = await Promise.all([
-    store.listDocs<ParcelaDoc>('parcelas', {
+    store.listDocsAll<ParcelaDoc>('parcelas', {
       filters: [{ field: 'id_origem', op: '==', value: payload.id_reserva }],
-      limitCount: 120,
     }),
     store.listDocsAll<AssentoDoc>('assentos', {
       filters: [{ field: 'id_reserva_atual', op: '==', value: payload.id_reserva }],
@@ -1644,8 +1643,8 @@ export async function obterVisaoGeralFinanceiro(
     store.listDocsAll<DespesaDoc>('despesas'),
     store.listDocsAll<Record<string, unknown>>('vendas'),
     listarLancamentosFinanceiros(store),
-    store.listDocs<Record<string, unknown>>('clientes', { limitCount: 500 }),
-    store.listDocs<Record<string, unknown>>('fornecedores', { limitCount: 300 }),
+    store.listDocsAll<Record<string, unknown>>('clientes'),
+    store.listDocsAll<Record<string, unknown>>('fornecedores'),
   ]);
 
   const excMap = new Map(excursoes.map((e) => [e.id, e]));
