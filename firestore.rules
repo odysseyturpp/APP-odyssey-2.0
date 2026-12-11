@@ -521,7 +521,7 @@ service cloud.firestore {
           'valor_total_centavos', 'desconto_centavos', 'motivo_desconto', 'valor_liquido_centavos',
           'valor_sinal_previsto_centavos', 'valor_pago_centavos', 'saldo_pendente_centavos',
           'canal_venda', 'forma_pagamento_prevista', 'condicao_comercial',
-          'regra_cancelamento_aplicada', 'valor_multa_retida_centavos',
+          'regra_cancelamento_aplicada', 'valor_multa_retida_centavos', 'valor_devolucao_pendente_centavos',
           'status_reserva', 'status_financeiro', 'expira_em', 'data_reserva',
           'motivo_cancelamento', 'observacoes', 'chave_idempotencia', 'createdAt', 'updatedAt'
         ]) &&
@@ -542,8 +542,9 @@ service cloud.firestore {
         isOptStr(data, 'condicao_comercial', 300) &&
         isOptStr(data, 'regra_cancelamento_aplicada', 80) &&
         isOptIntNonNeg(data, 'valor_multa_retida_centavos') &&
+        isOptIntNonNeg(data, 'valor_devolucao_pendente_centavos') &&
         data.status_reserva in ['PRE_RESERVADA', 'PRE_RESERVA', 'AGUARDANDO_SINAL', 'CONFIRMADA', 'CONCLUIDA', 'NO_SHOW', 'CANCELADA', 'EXPIRADA'] &&
-        data.status_financeiro in ['PENDENTE', 'PARCIAL', 'QUITADA', 'ESTORNADA'] &&
+        data.status_financeiro in ['PENDENTE', 'PARCIAL', 'QUITADA', 'ESTORNADA', 'DEVOLUCAO_PENDENTE'] &&
         isOptStr(data, 'expira_em', 64) &&
         isOptStr(data, 'data_reserva', 40) &&
         isOptStr(data, 'motivo_cancelamento', 300) &&
@@ -1718,15 +1719,30 @@ service cloud.firestore {
           ])) ||
           (canWriteOperations() &&
             incoming().status_reserva in ['CANCELADA', 'NO_SHOW', 'EXPIRADA'] &&
-            incoming().saldo_pendente_centavos == 0 &&
+            incoming().valor_multa_retida_centavos <= existing().valor_liquido_centavos &&
+            incoming().saldo_pendente_centavos ==
+              (incoming().valor_multa_retida_centavos > existing().get('valor_pago_centavos', 0)
+                ? incoming().valor_multa_retida_centavos - existing().get('valor_pago_centavos', 0)
+                : 0) &&
+            incoming().valor_devolucao_pendente_centavos ==
+              (existing().get('valor_pago_centavos', 0) > incoming().valor_multa_retida_centavos
+                ? existing().get('valor_pago_centavos', 0) - incoming().valor_multa_retida_centavos
+                : 0) &&
+            incoming().status_financeiro ==
+              (incoming().valor_devolucao_pendente_centavos > 0
+                ? 'DEVOLUCAO_PENDENTE'
+                : incoming().saldo_pendente_centavos > 0
+                  ? (existing().get('valor_pago_centavos', 0) > 0 ? 'PARCIAL' : 'PENDENTE')
+                  : 'QUITADA') &&
             incoming().diff(existing()).affectedKeys().hasOnly([
               'status_reserva', 'regra_cancelamento_aplicada', 'valor_multa_retida_centavos',
-              'motivo_cancelamento', 'saldo_pendente_centavos', 'updatedAt'
+              'valor_devolucao_pendente_centavos', 'motivo_cancelamento',
+              'saldo_pendente_centavos', 'status_financeiro', 'updatedAt'
             ])
           ) ||
           (canWriteFinance() && incoming().diff(existing()).affectedKeys().hasOnly([
             'valor_pago_centavos', 'saldo_pendente_centavos', 'regra_cancelamento_aplicada',
-            'valor_multa_retida_centavos', 'status_reserva', 'status_financeiro', 'updatedAt'
+            'valor_multa_retida_centavos', 'valor_devolucao_pendente_centavos', 'status_reserva', 'status_financeiro', 'updatedAt'
           ]))
         );
 
