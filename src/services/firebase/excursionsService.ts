@@ -1310,7 +1310,11 @@ export async function criarExcursao(
 
     await tx.updateDoc('veiculos', veiculo.id, {
       excursao_alocacoes: [
-        ...vehicleAllocations.filter((item) => item.id_excursao !== excId),
+        ...vehicleAllocations.filter(
+          (item) =>
+            item.id_excursao !== excId &&
+            !['CANCELADA', 'CONCLUIDA'].includes(item.status)
+        ),
         { id_excursao: excId, data_saida: dataSaida, data_retorno: dataRetorno, status: excDoc.status },
       ],
       revision_alocacao: Number(vehicleWithAllocations.revision_alocacao || 0) + 1,
