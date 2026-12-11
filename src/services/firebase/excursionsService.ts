@@ -1066,7 +1066,10 @@ export async function criarExcursao(
 
     // Se o veículo mudou desde a leitura da agenda, aborta e repete a consulta.
     // A gravação de updatedAt abaixo serializa criações concorrentes no mesmo veículo.
-    if (Number(veiculo.agenda_revision ?? 0) !== Number(veiculoAgenda.agenda_revision ?? 0)) {
+    if (
+      Number(veiculo.agenda_revision ?? 0) !== Number(veiculoAgenda.agenda_revision ?? 0) ||
+      veiculo.updatedAt !== veiculoAgenda.updatedAt
+    ) {
       throw new OdysseyServiceError(
         'AGENDA_VEICULO_ALTERADA',
         'A agenda do veículo foi alterada durante o cadastro; a validação será refeita.'
