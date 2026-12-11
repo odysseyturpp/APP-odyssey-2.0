@@ -380,7 +380,9 @@ export async function buildPainelFinanceiroExcursaoData(
   reservas: ReservaDoc[]
 ): Promise<PainelFinanceiroExcursaoResponse> {
   const activeCustos = custos.filter((c) => c.status !== 'CANCELADO' && c.status !== 'INATIVO');
-  const basePlanejada = Math.max(1, Number(exc.qtd_base_planejada ?? exc.qtd_minima_viabilidade ?? 1));
+  // A meta mínima de viabilidade é a base econômica do orçamento; a base planejada
+  // continua sendo referência operacional e não deve baratear o preço inicial.
+  const basePlanejada = Math.max(1, Number(exc.qtd_minima_viabilidade ?? exc.qtd_base_planejada ?? 1));
   const paxOcup = ocupacao.passageiros_totais_ativos;
   const economicsCosts = activeCustos.map((c) => ({
     tipo_custo: c.tipo_custo === 'FIXO' ? 'FIXO' as const : 'VARIAVEL_PASSAGEIRO' as const,
@@ -1693,7 +1695,7 @@ export async function criarSimulacaoOcupacao(
     });
     const basePlanejada = Math.max(
       1,
-      Number(exc.qtd_base_planejada ?? exc.qtd_minima_viabilidade ?? 1)
+      Number(exc.qtd_minima_viabilidade ?? exc.qtd_base_planejada ?? 1)
     );
     const calculatedCosts = calculateExcursionEconomics({
       custos: custos.map((cost) => ({
