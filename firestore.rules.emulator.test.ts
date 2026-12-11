@@ -26,7 +26,7 @@ async function seedActiveMember(
   email: string,
   userId: string,
   active = true,
-  perfil = 'ADMINISTRADOR'
+  perfil = 'SOCIO'
 ) {
   await env.withSecurityRulesDisabled(async (context) => {
     const db = context.firestore();
@@ -70,6 +70,7 @@ async function run() {
     await seedActiveMember('uid-active', 'ativo@example.com', 'usr_active');
     await seedActiveMember('uid-inactive', 'inativo@example.com', 'usr_inactive', false);
     await seedActiveMember('uid-nonpartner', 'operacional@example.com', 'usr_nonpartner', true, 'OPERACIONAL');
+    await seedActiveMember('uid-legacy-admin', 'admin-legado@example.com', 'usr_legacy_admin', true, 'ADMINISTRADOR');
     await seedActiveMember('uid-partner', 'socio@example.com', 'usr_partner', true, 'SOCIO');
     await seedActiveMember('uid-master', 'odysseyturpp@gmail.com', 'usr_master', true, 'PROPRIETARIO_MASTER');
     await env.withSecurityRulesDisabled(async (context) => {
@@ -181,6 +182,12 @@ async function run() {
       email_verified: true,
     }).firestore();
     await assertFails(getDoc(doc(nonPartnerDb, 'clientes', 'cliente_existente')));
+
+    const legacyAdminDb = env.authenticatedContext('uid-legacy-admin', {
+      email: 'admin-legado@example.com',
+      email_verified: true,
+    }).firestore();
+    await assertFails(getDoc(doc(legacyAdminDb, 'clientes', 'cliente_existente')));
 
     const anonymousDb = env.unauthenticatedContext().firestore();
     await assertFails(getDoc(doc(anonymousDb, 'clientes', 'cliente_existente')));
