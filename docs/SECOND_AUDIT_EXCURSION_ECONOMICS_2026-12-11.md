@@ -16,12 +16,26 @@
 - Despesas com pagamento registrado não podem ser reatribuídas a outra excursão ou custo planejado, preservando o histórico de pagamentos.
 - Foram adicionados testes de regressão para meta acima da capacidade, custo realizado negativo, custo editado em excursão diferente e despesa vinculada a custo de outra excursão.
 
+### Correções adicionais após a segunda auditoria
+- A criação e edição de excursão agora limitam a capacidade, a base planejada e a meta mínima ao menor valor entre capacidade legal e assentos físicos do veículo.
+- A troca de veículo após a criação é bloqueada explicitamente nesta versão para não deixar reservas e mapa de assentos vinculados ao veículo anterior. A troca assistida com migração do mapa continua pendente.
+- A edição de despesa passou a validar o total pago e gravar despesa + auditoria na mesma transação, evitando reduzir obrigação abaixo do que já foi pago e evitando persistência parcial da auditoria.
+- Pagamentos de reservas e despesas usam identificadores determinísticos derivados da chave de idempotência e verificam a duplicidade dentro da transação. Reutilizar uma chave com dados diferentes é rejeitado.
+- Testes de regressão cobrem limite físico, bloqueio de troca insegura de veículo, redução de obrigação abaixo do valor pago e reutilização conflitante de chave de idempotência.
+
 ## 2. Pontos ainda não concluídos — bloqueiam declarar o módulo pronto para produção
 
-### P0 — Autorização real no Firestore
-As funções de autorização em `firestore.rules` atualmente equiparam `isAdmin()`, `canReadFinance()`, `canWriteFinance()`, `canWriteOperations()`, `canReadFullDocs()` e `canReadSensitiveNotes()` a `isActiveMember()`. Portanto, qualquer colaborador ativo autenticado recebe, pelas regras do banco, permissões equivalentes para dados operacionais, financeiros e sensíveis, independentemente do perfil/permissões exibidos na interface. Ocultar controles na UI não protege os dados contra acesso direto ao Firestore.
+### P0 — Autorização exclusiva dos sócios — correção aplicada, CI em validação
+A regra anterior permitia que qualquer membro ativo administrasse a lista de usuários. A arquitetura foi simplificada conforme a operação da agência: todos os sócios cadastrados têm acesso integral aos módulos; somente a conta proprietária administra a lista de sócios e a configuração de perfis/permissões.
 
-**Ação necessária:** definir e testar matriz efetiva por perfil/permissão (PROPRIETARIO_MASTER, ADMINISTRADOR, SOCIO, FINANCEIRO, OPERACIONAL e CONSULTA), incluindo cofres LGPD, custos, despesas, pagamentos, auditoria, usuários e operações de escrita. A alteração requer testes negativos e positivos por perfil no emulador antes de qualquer publicação. Não alterar regras de produção nesta PR sem validação completa da matriz.
+**Correções aplicadas na branch:**
+- `salvarUsuario` e revogação de sessões exigem a identidade da conta proprietária (`odysseyturpp@gmail.com`).
+- As regras Firestore exigem `isMasterOwner()` para criar, editar ou remover usuários, perfis e permissões.
+- A autorização operacional continua integral para membros cadastrados e ativos; contas inativas, não verificadas e perfis não pertencentes aos sócios são bloqueados no banco.
+- Testes no emulador cobrem acesso positivo de sócio, acesso negativo de perfil operacional, administração positiva pelo proprietário e bloqueio de administração por outro sócio.
+- A lista de sócios é o cadastro de autorização. A conta proprietária deve revisar os usuários legados antes da implantação para remover/inativar contas que não sejam dos sócios.
+
+**Importante:** as regras novas ainda não foram publicadas no Firebase de produção. A validação em emulador não substitui revisão dos documentos reais de usuários nem homologação com contas reais.
 
 ### P1 — Passageiros pagantes, não pagantes e categorias tarifárias
 A ocupação atual contabiliza todos os passageiros ativos como `passageiros_totais_ativos`; o motor econômico usa essa quantidade para custos variáveis e as simulações usam uma tarifa única por passageiro. A reserva já contém categoria tarifária, desconto e identificação de criança de colo, mas o modelo econômico ainda não separa:
