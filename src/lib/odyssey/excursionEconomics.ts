@@ -13,6 +13,7 @@ export interface ExcursionCostInput {
   status?: string;
   valor_centavos?: number;
   valor_unitario_previsto_centavos?: number;
+  fator_quantidade?: number;
   combustivel_incluso?: boolean;
 }
 
@@ -66,12 +67,14 @@ export function calculateExcursionEconomics(
     'preco_passageiro_centavos'
   );
 
+  const normalizeCategory = (value?: string) =>
+    (value || '').normalize('NFD').replace(/[\\u0300-\\u036f]/g, '').toUpperCase();
   const active = input.custos.filter(
     (cost) => cost.status !== 'CANCELADO' && cost.status !== 'INATIVO'
   );
   const transportIncludesFuel = active.some(
     (cost) =>
-      cost.grupo_categoria?.toUpperCase() === 'TRANSPORTE' &&
+      normalizeCategory(cost.grupo_categoria) === 'TRANSPORTE' &&
       cost.combustivel_incluso === true
   );
 
@@ -80,7 +83,7 @@ export function calculateExcursionEconomics(
   for (const cost of active) {
     if (
       transportIncludesFuel &&
-      cost.categoria?.toUpperCase().includes('COMBUSTIVEL')
+      normalizeCategory(cost.categoria).includes('COMBUSTIVEL')
     ) {
       continue;
     }
@@ -90,17 +93,27 @@ export function calculateExcursionEconomics(
         'valor_centavos'
       );
     } else {
-      variableUnit += nonNegativeInteger(
-        Number(
-          cost.valor_unitario_previsto_centavos ?? cost.valor_centavos ?? 0
-        ),
+      const unit = nonNegativeInteger(
+        Number(cost.valor_unitario_previsto_centavos ?? cost.valor_centavos ?? 0),
         'valor_unitario_previsto_centavos'
       );
+      const factor = Number(cost.fator_quantidade ?? 1);
+      if (!Number.isFinite(factor) || factor < 0) {
+        throw new Error('fator_quantidade deve ser um numero finito nao negativo.');
+      }
+      const adjustedUnit = Math.round(unit * factor);
+      if (!Number.isSafeInteger(adjustedUnit)) {
+        throw new Error('Custo variavel por passageiro excede o limite seguro.');
+      }
+      variableUnit += adjustedUnit;
     }
   }
 
   const baseTotal = fixed + variableUnit * base;
   const scenarioTotal = fixed + variableUnit * scenario;
+  if (![fixed, variableUnit, baseTotal, scenarioTotal, price * scenario].every(Number.isSafeInteger)) {
+    throw new Error('O total calculado excede o limite seguro de centavos.');
+  }
   const contribution = price - variableUnit;
 
   return {
