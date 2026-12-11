@@ -884,6 +884,33 @@ async function runTests(): Promise<void> {
       'Estorno acumulado não pode exceder o pagamento'
     );
 
+    const concorrentesEstorno = await Promise.allSettled([
+      client.estornarPagamento({
+        id_pagamento: pagId,
+        chave_idempotencia: 'est-concorrente-a',
+        valor_estorno: 125,
+        motivo_estorno: 'Estorno concorrente A',
+      }),
+      client.estornarPagamento({
+        id_pagamento: pagId,
+        chave_idempotencia: 'est-concorrente-b',
+        valor_estorno: 125,
+        motivo_estorno: 'Estorno concorrente B',
+      }),
+    ]);
+    assertEqual(
+      concorrentesEstorno.filter((result) => result.status === 'fulfilled').length,
+      1,
+      'Somente um estorno concorrente que excederia o saldo pode ser concluído'
+    );
+    const estornoRejeitado = concorrentesEstorno.find((result) => result.status === 'rejected');
+    assert(estornoRejeitado?.status === 'rejected', 'A segunda tentativa concorrente é rejeitada');
+    assertEqual(
+      (estornoRejeitado.reason as { code?: string }).code,
+      'ESTORNO_EXCEDE_PAGAMENTO',
+      'A tentativa concorrente rejeitada recebe o código de limite acumulado'
+    );
+
     const desp = await client.salvarDespesa({
       id_excursao: exc1Id,
       id_fornecedor: forn.id,
@@ -959,13 +986,13 @@ async function runTests(): Promise<void> {
 
     const painel = await client.painelFinanceiroExcursao(exc1Id);
     assertEqual(painel.receita_bruta_paga_clientes, 250, 'Receita bruta paga conferida');
-    assertEqual(painel.total_estornado, 50, 'Estorno conferido');
-    assertEqual(painel.receita_liquida_estornos, 200, 'Receita líquida de estornos conferida');
+    assertEqual(painel.total_estornado, 175, 'Estornos parciais e concorrentes são conciliados');
+    assertEqual(painel.receita_liquida_estornos, 75, 'Receita líquida após estornos parciais e concorrentes');
     assertEqual(painel.despesas_pagas, 120, 'Despesa paga conferida');
     assertEqual(painel.despesas_incorridas, 590, 'Despesas registradas incluem itens vinculados e avulsos');
     assertEqual(painel.custos_realizados, 770, 'Custo realizado soma despesas e custos sem despesa vinculada, sem duplicar vínculo');
     assertEqual(painel.custo_final_projetado, 770, 'Custo final projetado considera o realizado consolidado');
-    assertEqual(painel.fluxo_caixa_efetivo, 80, 'Fluxo de caixa efetivo = 200 - 120');
+    assertEqual(painel.fluxo_caixa_efetivo, -45, 'Fluxo de caixa efetivo = 75 - 120');
 
     const stagedCost = await client.salvarCustoExcursao({
       id_excursao: exc1Id,
