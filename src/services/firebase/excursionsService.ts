@@ -1058,6 +1058,25 @@ export async function criarExcursao(
         `O veículo ${veiculo.nome_identificacao} está com status ${veiculo.status}.`
       );
     }
+    type VehicleAllocation = { id_excursao: string; data_saida: string; data_retorno: string; status: string };
+    const vehicleWithAllocations = veiculo as VeiculoRegistro & {
+      excursao_alocacoes?: VehicleAllocation[];
+      revision_alocacao?: number;
+    };
+    const vehicleAllocations: VehicleAllocation[] = Array.isArray(vehicleWithAllocations.excursao_alocacoes)
+      ? vehicleWithAllocations.excursao_alocacoes
+      : allExcursoes.map((other) => ({
+          id_excursao: other.id,
+          data_saida: other.data_saida,
+          data_retorno: other.data_retorno || other.data_saida,
+          status: other.status,
+        }));
+    for (const other of vehicleAllocations) {
+      if (['CANCELADA', 'CONCLUIDA'].includes(other.status)) continue;
+      if (datasSeSobrepoem(dataSaida, dataRetorno, other.data_saida, other.data_retorno || other.data_saida)) {
+        throw new OdysseyServiceError('CONFLITO_VEICULO', `O veículo já está alocado na excursão ${other.id_excursao} no mesmo período.`);
+      }
+    }
 
     const capacidadeLegalVeiculo = Number(veiculo.capacidade_legal_passageiros);
     const qtdFisicos = Number(veiculo.qtd_assentos_fisicos_passageiros);
@@ -1135,6 +1154,14 @@ export async function criarExcursao(
       status: payload.status || 'ABERTA',
     };
 
+    await tx.updateDoc('veiculos', veiculo.id, {
+      excursao_alocacoes: [
+        ...vehicleAllocations.filter((item) => item.id_excursao !== excId),
+        { id_excursao: excId, data_saida: dataSaida, data_retorno: dataRetorno, status: excDoc.status },
+      ],
+      revision_alocacao: Number(vehicleWithAllocations.revision_alocacao || 0) + 1,
+      updatedAt: ts,
+    });
     await tx.setDoc('excursoes', excId, {
       ...excDoc,
       createdAt: ts,
@@ -1397,9 +1424,19 @@ export async function atualizarStatusExcursao(
   if (!exc) {
     throw new OdysseyServiceError('NAO_ENCONTRADO', 'Excursão não encontrada.');
   }
-  await store.updateDoc('excursoes', exc.id, {
-    status: payload.novo_status,
-    updatedAt: store.serverTimestampValue(),
+  await store.runTransaction(async (tx) => {
+    const freshExc = await tx.getDoc<ExcursaoDoc>('excursoes', exc.id);
+    if (!freshExc) throw new OdysseyServiceError('NAO_ENCONTRADO', 'Excursão não encontrada.');
+    const vehicle = await tx.getDoc<VeiculoRegistro & { excursao_alocacoes?: Array<Record<string, unknown>>; revision_alocacao?: number }>('veiculos', freshExc.id_veiculo);
+    const ts = store.serverTimestampValue();
+    await tx.updateDoc('excursoes', freshExc.id, { status: payload.novo_status, updatedAt: ts });
+    if (vehicle && Array.isArray(vehicle.excursao_alocacoes)) {
+      await tx.updateDoc('veiculos', vehicle.id, {
+        excursao_alocacoes: vehicle.excursao_alocacoes.map((a) => String(a.id_excursao) === freshExc.id ? { ...a, status: payload.novo_status } : a),
+        revision_alocacao: Number(vehicle.revision_alocacao || 0) + 1,
+        updatedAt: ts,
+      });
+    }
   });
   await appendAuditRecord(store, null, actor, {
     acao: 'ALTERAR_STATUS_EXCURSAO',
@@ -1441,9 +1478,19 @@ export async function cancelarExcursao(
     }),
   ]);
 
-  await store.updateDoc('excursoes', exc.id, {
-    status: 'CANCELADA',
-    updatedAt: store.serverTimestampValue(),
+  await store.runTransaction(async (tx) => {
+    const freshExc = await tx.getDoc<ExcursaoDoc>('excursoes', exc.id);
+    if (!freshExc) throw new OdysseyServiceError('NAO_ENCONTRADO', 'Excursão não encontrada.');
+    const vehicle = await tx.getDoc<VeiculoRegistro & { excursao_alocacoes?: Array<Record<string, unknown>>; revision_alocacao?: number }>('veiculos', freshExc.id_veiculo);
+    const ts = store.serverTimestampValue();
+    await tx.updateDoc('excursoes', freshExc.id, { status: 'CANCELADA', updatedAt: ts });
+    if (vehicle && Array.isArray(vehicle.excursao_alocacoes)) {
+      await tx.updateDoc('veiculos', vehicle.id, {
+        excursao_alocacoes: vehicle.excursao_alocacoes.map((a) => String(a.id_excursao) === freshExc.id ? { ...a, status: 'CANCELADA' } : a),
+        revision_alocacao: Number(vehicle.revision_alocacao || 0) + 1,
+        updatedAt: ts,
+      });
+    }
   });
 
   await appendAuditRecord(store, null, actor, {

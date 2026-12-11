@@ -481,6 +481,21 @@ async function runTests(): Promise<void> {
       'Veículo alocado na mesma data'
     );
 
+    const vehicleRace = await Promise.allSettled([
+      client.criarExcursao({
+        titulo: 'Disputa veículo A', destino: 'Ubatuba', modalidade: 'BATE_VOLTA',
+        data_saida: '2026-08-20', data_retorno: '2026-08-20', id_veiculo: veic.id,
+        capacidade_legal_passageiros: 10, qtd_base_planejada: 10, preco_venda_padrao: 120, status: 'ABERTA',
+      }),
+      client.criarExcursao({
+        titulo: 'Disputa veículo B', destino: 'Ubatuba', modalidade: 'BATE_VOLTA',
+        data_saida: '2026-08-20', data_retorno: '2026-08-20', id_veiculo: veic.id,
+        capacidade_legal_passageiros: 10, qtd_base_planejada: 10, preco_venda_padrao: 120, status: 'ABERTA',
+      }),
+    ]);
+    assertEqual(vehicleRace.filter((r) => r.status === 'fulfilled').length, 1, 'Apenas uma criação concorrente aloca o mesmo veículo no período');
+    assertEqual(vehicleRace.filter((r) => r.status === 'rejected').length, 1, 'A segunda criação concorrente detecta a alocação já gravada no veículo');
+
     const detExc = await client.detalharExcursao(exc1Id);
     assertEqual(detExc.assentos.length, 10, '10 assentos gerados automaticamente');
 
