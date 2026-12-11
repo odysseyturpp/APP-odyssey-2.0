@@ -89,6 +89,17 @@ export interface ExcursaoDoc {
   updatedAt?: string;
 }
 
+function isIsoDate(value: string): boolean {
+  if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(value)) return false;
+  const [year, month, day] = value.split('-').map(Number);
+  const date = new Date(Date.UTC(year, month - 1, day));
+  return (
+    date.getUTCFullYear() === year &&
+    date.getUTCMonth() === month - 1 &&
+    date.getUTCDate() === day
+  );
+}
+
 function stableSerialize(value: unknown): string {
   if (Array.isArray(value)) {
     return `[${value.map((item) => stableSerialize(item)).join(',')}]`;
@@ -1012,6 +1023,38 @@ export async function criarExcursao(
   const destino = cleanText(payload.destino, 160);
   const dataSaida = cleanText(payload.data_saida, 24);
   const dataRetorno = cleanText(payload.data_retorno || dataSaida, 24);
+  if (!isIsoDate(dataSaida) || !isIsoDate(dataRetorno)) {
+    throw new OdysseyServiceError(
+      'VALIDACAO_DATA',
+      'Informe datas válidas no formato AAAA-MM-DD.'
+    );
+  }
+  if (
+    payload.data_limite_quitacao &&
+    !isIsoDate(cleanText(payload.data_limite_quitacao, 24))
+  ) {
+    throw new OdysseyServiceError(
+      'VALIDACAO_DATA',
+      'A data limite de quitação é inválida.'
+    );
+  }
+  const sinalMinimoPercentual = Number(payload.sinal_minimo_percentual ?? 30);
+  if (
+    !Number.isFinite(sinalMinimoPercentual) ||
+    sinalMinimoPercentual < 0 ||
+    sinalMinimoPercentual > 100
+  ) {
+    throw new OdysseyServiceError(
+      'VALIDACAO_SINAL',
+      'O percentual de sinal deve ficar entre 0 e 100.'
+    );
+  }
+  if ((payload.cidades_roteiro?.length || 0) > 25) {
+    throw new OdysseyServiceError(
+      'VALIDACAO_ROTEIRO',
+      'A excursão aceita no máximo 25 cidades no roteiro.'
+    );
+  }
   if (!titulo || !destino || !dataSaida || !payload.id_veiculo) {
     throw new OdysseyServiceError(
       'VALIDACAO_OBRIGATORIA',
@@ -1062,7 +1105,13 @@ export async function criarExcursao(
     }
   }
 
+  if (!Number.isFinite(Number(payload.preco_venda_padrao))) {
+    throw new OdysseyServiceError('VALIDACAO_PRECO', 'Informe um preço de venda válido.');
+  }
   const precoCentavos = toCentavos(payload.preco_venda_padrao);
+  if (!Number.isSafeInteger(precoCentavos)) {
+    throw new OdysseyServiceError('VALIDACAO_PRECO', 'O preço de venda excede o limite seguro.');
+  }
   if (precoCentavos < 0) {
     throw new OdysseyServiceError(
       'VALIDACAO_PRECO',
@@ -1194,7 +1243,7 @@ export async function criarExcursao(
       qtd_base_planejada: qtdBasePlanejada,
       cidades_roteiro: sanitizeCidadesRoteiro(payload.cidades_roteiro),
       preco_venda_padrao_centavos: precoCentavos,
-      sinal_minimo_percentual: Number(payload.sinal_minimo_percentual ?? 30),
+      sinal_minimo_percentual: sinalMinimoPercentual,
       data_limite_quitacao: cleanText(payload.data_limite_quitacao, 24),
       chave_idempotencia: chaveIdempotencia,
       ...(fingerprintIdempotencia ? { fingerprint_idempotencia: fingerprintIdempotencia } : {}),
@@ -1267,7 +1316,7 @@ export async function criarExcursao(
 
     const roteiroSalvo: Array<Record<string, unknown>> = [];
     for (const raw of payload.roteiro || []) {
-      if (raw.excluir && raw.id) continue;
+      if (raw.excluir) continue;
       const id = raw.id ? String(raw.id) : generateId('rot');
       const docData = {
         id, id_excursao: excId,
