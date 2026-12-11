@@ -1108,6 +1108,64 @@ export async function criarExcursao(
   if (!Number.isFinite(Number(payload.preco_venda_padrao))) {
     throw new OdysseyServiceError('VALIDACAO_PRECO', 'Informe um preço de venda válido.');
   }
+  if (
+    (payload.embarques?.length || 0) > 100 ||
+    (payload.roteiro?.length || 0) > 100 ||
+    (payload.servicos?.length || 0) > 100
+  ) {
+    throw new OdysseyServiceError(
+      'LIMITE_DOCUMENTOS',
+      'Cada grupo de itens auxiliares aceita no máximo 100 registros por criação.'
+    );
+  }
+  for (const item of payload.embarques || []) {
+    if (item.excluir || !cleanText(item.id_ponto_embarque, 128)) continue;
+    const ordem = Number(item.ordem_parada ?? 1);
+    const tolerancia = Number(item.tolerancia_minutos ?? 10);
+    if (
+      !Number.isInteger(ordem) ||
+      ordem < 1 ||
+      ordem > 100 ||
+      !Number.isInteger(tolerancia) ||
+      tolerancia < 0
+    ) {
+      throw new OdysseyServiceError(
+        'VALIDACAO_EMBARQUE',
+        'Revise a ordem e a tolerância dos pontos de embarque.'
+      );
+    }
+  }
+  for (const item of payload.roteiro || []) {
+    if (item.excluir) continue;
+    const dia = Number(item.dia_numero ?? 1);
+    const ordem = Number(item.ordem_no_dia ?? 1);
+    const tituloItem = cleanText(item.titulo_atividade ?? item.titulo_dia ?? 'Atividade', 180);
+    if (
+      !Number.isInteger(dia) ||
+      dia < 1 ||
+      dia > 60 ||
+      !Number.isInteger(ordem) ||
+      ordem < 1 ||
+      !tituloItem
+    ) {
+      throw new OdysseyServiceError(
+        'VALIDACAO_ROTEIRO',
+        'Revise o dia, a ordem e o título dos itens do roteiro.'
+      );
+    }
+  }
+  for (const item of payload.servicos || []) {
+    if (item.excluir) continue;
+    const valor = Number(item.valor_opcional_referencia ?? item.valor_adicional ?? 0);
+    const ordem = Number(item.ordem_exibicao ?? 1);
+    const nome = cleanText(item.nome_item ?? item.nome_servico ?? 'Serviço', 180);
+    if (!Number.isFinite(valor) || valor < 0 || !Number.isInteger(ordem) || ordem < 1 || !nome) {
+      throw new OdysseyServiceError(
+        'VALIDACAO_SERVICO',
+        'Revise o nome, a ordem e o valor dos serviços da excursão.'
+      );
+    }
+  }
   const precoCentavos = toCentavos(payload.preco_venda_padrao);
   if (!Number.isSafeInteger(precoCentavos)) {
     throw new OdysseyServiceError('VALIDACAO_PRECO', 'O preço de venda excede o limite seguro.');
@@ -1339,7 +1397,7 @@ export async function criarExcursao(
 
     const servicosSalvos: Array<Record<string, unknown>> = [];
     for (const raw of payload.servicos || []) {
-      if (raw.excluir && raw.id) continue;
+      if (raw.excluir) continue;
       const id = raw.id ? String(raw.id) : generateId('srv');
       const idCatalogo = cleanText(raw.id_servico_catalogo, 128);
       const docData: Record<string, unknown> = {
