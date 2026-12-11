@@ -1726,7 +1726,7 @@ export async function criarSimulacaoOcupacao(
       { tipo_custo: 'FIXO', valor_centavos: resolvedFixoCent },
       { tipo_custo: 'VARIAVEL_PASSAGEIRO', valor_unitario_previsto_centavos: resolvedVarUnitCent },
     ],
-    passageiros_base: Math.max(1, Number(exc.qtd_base_planejada ?? exc.qtd_minima_viabilidade ?? 1)),
+    passageiros_base: Math.max(1, Number(exc.qtd_minima_viabilidade ?? exc.qtd_base_planejada ?? 1)),
     passageiros_cenario: pax,
     capacidade: cap,
     preco_passageiro_centavos: precoCent,
