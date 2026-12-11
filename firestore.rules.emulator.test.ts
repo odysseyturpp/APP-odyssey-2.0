@@ -90,6 +90,13 @@ async function run() {
       email_verified: true,
     }).firestore();
 
+    // O proprietário pode reparar o próprio vínculo legado durante o login.
+    await assertSucceeds(updateDoc(doc(masterDb, 'usuarios', 'usr_master'), {
+      firebase_uid: 'uid-master',
+      ultimo_login_em: new Date().toISOString(),
+      updatedAt: serverTimestamp(),
+    }));
+
     await assertSucceeds(setDoc(doc(masterDb, 'usuarios', 'usr_partner_new'), {
       id: 'usr_partner_new',
       username: 'socio_novo',
