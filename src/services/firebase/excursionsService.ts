@@ -1452,7 +1452,9 @@ export async function atualizarStatusExcursao(
   await store.runTransaction(async (tx) => {
     const freshExc = await tx.getDoc<ExcursaoDoc>('excursoes', exc.id);
     if (!freshExc) throw new OdysseyServiceError('NAO_ENCONTRADO', 'Excursão não encontrada.');
-    const vehicle = await tx.getDoc<VeiculoRegistro & { excursao_alocacoes?: Array<Record<string, unknown>>; revision_alocacao?: number }>('veiculos', freshExc.id_veiculo);
+    const vehicle = freshExc.id_veiculo
+      ? await tx.getDoc<VeiculoRegistro & { excursao_alocacoes?: Array<Record<string, unknown>>; revision_alocacao?: number }>('veiculos', freshExc.id_veiculo)
+      : null;
     const ts = store.serverTimestampValue();
     await tx.updateDoc('excursoes', freshExc.id, { status: payload.novo_status, updatedAt: ts });
     if (vehicle && Array.isArray(vehicle.excursao_alocacoes)) {
@@ -1506,7 +1508,9 @@ export async function cancelarExcursao(
   await store.runTransaction(async (tx) => {
     const freshExc = await tx.getDoc<ExcursaoDoc>('excursoes', exc.id);
     if (!freshExc) throw new OdysseyServiceError('NAO_ENCONTRADO', 'Excursão não encontrada.');
-    const vehicle = await tx.getDoc<VeiculoRegistro & { excursao_alocacoes?: Array<Record<string, unknown>>; revision_alocacao?: number }>('veiculos', freshExc.id_veiculo);
+    const vehicle = freshExc.id_veiculo
+      ? await tx.getDoc<VeiculoRegistro & { excursao_alocacoes?: Array<Record<string, unknown>>; revision_alocacao?: number }>('veiculos', freshExc.id_veiculo)
+      : null;
     const ts = store.serverTimestampValue();
     await tx.updateDoc('excursoes', freshExc.id, { status: 'CANCELADA', updatedAt: ts });
     if (vehicle && Array.isArray(vehicle.excursao_alocacoes)) {
