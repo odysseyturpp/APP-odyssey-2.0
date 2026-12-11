@@ -803,7 +803,7 @@ export async function detalharExcursao(
     store.listDocsAll<Record<string, unknown>>('embarques', {
       filters: [{ field: 'id_excursao', op: '==', value: id_excursao }],
     }),
-    store.listDocs<PontoEmbarqueRegistro>('pontos_embarque', { limitCount: 300 }),
+    store.listDocsAll<PontoEmbarqueRegistro>('pontos_embarque'),
     store.listDocsAll<ReservaDoc>('reservas', {
       filters: [{ field: 'id_excursao', op: '==', value: id_excursao }],
     }),
