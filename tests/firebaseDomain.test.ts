@@ -378,6 +378,7 @@ async function runTests(): Promise<void> {
       data_saida: '2026-09-04',
       data_retorno: '2026-09-08',
       id_veiculo: veic.id,
+      qtd_base_planejada: 20,
       preco_venda_padrao: 1800,
       chave_idempotencia: 'odyssey-atomic-excursion-test',
     });
