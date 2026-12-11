@@ -62,6 +62,9 @@ export function calculateExcursionEconomics(
   const base = positiveCount(input.passageiros_base, 'passageiros_base');
   const scenario = nonNegativeInteger(input.passageiros_cenario, 'passageiros_cenario');
   const capacity = positiveCount(input.capacidade, 'capacidade');
+  if (base > capacity) {
+    throw new Error('passageiros_base nao pode exceder a capacidade da excursao.');
+  }
   const price = nonNegativeInteger(
     input.preco_passageiro_centavos,
     'preco_passageiro_centavos'
