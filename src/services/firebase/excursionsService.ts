@@ -1635,42 +1635,49 @@ export async function criarSimulacaoOcupacao(
   let fixoCent =
     payload.custo_fixo_referencia !== undefined
       ? toCentavos(payload.custo_fixo_referencia)
-      : 0;
+      : undefined;
   let varUnitCent =
     payload.custo_variavel_unitario_referencia !== undefined
       ? toCentavos(payload.custo_variavel_unitario_referencia)
-      : 0;
+      : undefined;
 
-  if (
-    payload.custo_fixo_referencia === undefined ||
-    payload.custo_variavel_unitario_referencia === undefined
-  ) {
+  if (fixoCent === undefined || varUnitCent === undefined) {
     const custos = await store.listDocs<CustoDoc>('custos', {
       filters: [{ field: 'id_excursao', op: '==', value: exc.id }],
       limitCount: 200,
     });
-    const active = custos.filter((c) => c.status !== 'CANCELADO' && c.status !== 'INATIVO');
-    if (payload.custo_fixo_referencia === undefined) {
-      fixoCent = active
-        .filter((c) => c.tipo_custo === 'FIXO')
-        .reduce((s, c) => s + Number(c.valor_centavos || 0), 0);
-    }
-    if (payload.custo_variavel_unitario_referencia === undefined) {
-      varUnitCent = active
-        .filter((c) => c.tipo_custo !== 'FIXO')
-        .reduce(
-          (s, c) =>
-            s + Number(c.valor_unitario_previsto_centavos ?? c.valor_centavos ?? 0),
-          0
-        );
-    }
+    const basePlanejada = Math.max(
+      1,
+      Number(exc.qtd_base_planejada ?? exc.qtd_minima_viabilidade ?? 1)
+    );
+    const calculatedCosts = calculateExcursionEconomics({
+      custos: custos.map((cost) => ({
+        tipo_custo: cost.tipo_custo === 'FIXO' ? 'FIXO' as const : 'VARIAVEL_PASSAGEIRO' as const,
+        categoria: cost.categoria,
+        grupo_categoria: cost.grupo_categoria,
+        status: cost.status,
+        valor_centavos: cost.valor_centavos,
+        valor_unitario_previsto_centavos: cost.valor_unitario_previsto_centavos,
+        fator_quantidade: cost.fator_quantidade,
+        combustivel_incluso: cost.combustivel_incluso,
+      })),
+      passageiros_base: basePlanejada,
+      passageiros_cenario: pax,
+      capacidade: Math.max(1, Number(exc.capacidade_legal_passageiros || 1)),
+      preco_passageiro_centavos: precoCent,
+    });
+    fixoCent ??= calculatedCosts.custo_fixo_centavos;
+    varUnitCent ??= calculatedCosts.custo_variavel_unitario_centavos;
   }
+
+  const resolvedFixoCent = fixoCent ?? 0;
+  const resolvedVarUnitCent = varUnitCent ?? 0;
 
   const cap = Math.max(1, exc.capacidade_legal_passageiros);
   const simulationEconomics = calculateExcursionEconomics({
     custos: [
-      { tipo_custo: 'FIXO', valor_centavos: fixoCent },
-      { tipo_custo: 'VARIAVEL_PASSAGEIRO', valor_unitario_previsto_centavos: varUnitCent },
+      { tipo_custo: 'FIXO', valor_centavos: resolvedFixoCent },
+      { tipo_custo: 'VARIAVEL_PASSAGEIRO', valor_unitario_previsto_centavos: resolvedVarUnitCent },
     ],
     passageiros_base: Math.max(1, Number(exc.qtd_base_planejada ?? exc.qtd_minima_viabilidade ?? 1)),
     passageiros_cenario: pax,
@@ -1694,8 +1701,8 @@ export async function criarSimulacaoOcupacao(
     taxa_ocupacao_pct: taxaOcup,
     passageiros_pagantes: pax,
     preco_medio_centavos: precoCent,
-    custo_fixo_referencia_centavos: fixoCent,
-    custo_variavel_unitario_centavos: varUnitCent,
+    custo_fixo_referencia_centavos: resolvedFixoCent,
+    custo_variavel_unitario_centavos: resolvedVarUnitCent,
     cenario_selecionado: Boolean(payload.cenario_selecionado),
     receita_estimada_centavos: receitaEstCent,
     custo_estimado_centavos: custoEstCent,
