@@ -1761,8 +1761,13 @@ export async function salvarCustoExcursao(
     }
   }
   const stageOrder = { PREVISTO: 0, CONTRATADO: 1, INCORRIDO: 2 } as const;
-  const legacyExistingStage = existingCost?.etapa_custo || (Number(existingCost?.valor_realizado_centavos || 0) > 0 ? 'INCORRIDO' : 'PREVISTO');
+  const legacyExistingStage = existingCost
+    ? (existingCost.etapa_custo || (Number(existingCost.valor_realizado_centavos || 0) > 0 ? 'INCORRIDO' : 'PREVISTO'))
+    : undefined;
   const nextStage = payload.etapa_custo || legacyExistingStage || (realizadoCent > 0 ? 'INCORRIDO' : 'PREVISTO');
+  if (nextStage !== 'INCORRIDO' && realizadoCent > 0) {
+    throw new OdysseyServiceError('ETAPA_CUSTO_INCOMPATIVEL', 'Valor realizado só pode ser informado na etapa INCORRIDO.');
+  }
   if (!(nextStage in stageOrder)) throw new OdysseyServiceError('ETAPA_CUSTO_INVALIDA', 'Etapa do custo inválida.');
   if (existingCost?.etapa_custo && stageOrder[nextStage] < stageOrder[existingCost.etapa_custo]) {
     throw new OdysseyServiceError('TRANSICAO_CUSTO_INVALIDA', 'A etapa do custo não pode retroceder. Faça um ajuste auditado.');

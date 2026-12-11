@@ -423,6 +423,15 @@ export async function criarPreReserva(
       }
     }
 
+    const reservedPassengerIds = new Set<string>(
+      Array.isArray(exc.passageiros_reservados_ids)
+        ? exc.passageiros_reservados_ids
+        : Array.from(activePassengerSet)
+    );
+    const currentLegalReservedCount = Number.isSafeInteger(Number(exc.passageiros_capacidade_legal_reservados))
+      ? Number(exc.passageiros_capacidade_legal_reservados)
+      : currentActivePaxCount;
+
     // Lê status atualizado dos assentos da excursão para verificar disponibilidade real
     let occupiedSeatCount = 0;
     let blockedSeatCount = 0;
@@ -449,7 +458,7 @@ export async function criarPreReserva(
     }
 
     for (const paxInput of payload.passageiros) {
-      if (activePassengerSet.has(paxInput.id_passageiro)) {
+      if (reservedPassengerIds.has(paxInput.id_passageiro)) {
         const paxNome = String(
           paxDocsMap.get(paxInput.id_passageiro)?.nome_completo ||
             paxInput.id_passageiro
@@ -463,7 +472,7 @@ export async function criarPreReserva(
 
     const legalCapacityDemand = payload.passageiros.filter((p) => p.conta_capacidade_legal !== false).length;
     if (
-      currentActivePaxCount + legalCapacityDemand >
+      currentLegalReservedCount + legalCapacityDemand >
       exc.capacidade_legal_passageiros
     ) {
       throw new OdysseyServiceError(
@@ -589,6 +598,12 @@ export async function criarPreReserva(
     };
 
     // FASE 3: Todas as escritas na transação
+    await tx.updateDoc('excursoes', exc.id, {
+      passageiros_capacidade_legal_reservados: currentLegalReservedCount + legalCapacityDemand,
+      passageiros_reservados_ids: [...reservedPassengerIds, ...payload.passageiros.map((p) => p.id_passageiro)],
+      revision_reservas: Number(exc.revision_reservas || 0) + 1,
+      updatedAt: ts,
+    });
     await tx.setDoc('reservas', reservaId, {
       ...reservaDoc,
       createdAt: ts,
@@ -1027,7 +1042,7 @@ async function encerrarReservaComEstado(
     if (!res) {
       throw new OdysseyServiceError('NAO_ENCONTRADO', 'Reserva não encontrada.');
     }
-    if (['CANCELADA', 'EXPIRADA'].includes(res.status_reserva)) {
+    if (['CANCELADA', 'EXPIRADA', 'NO_SHOW'].includes(res.status_reserva)) {
       throw new OdysseyServiceError(
         'ESTADO_TERMINAL',
         `A reserva ${res.codigo_reserva} já está encerrada (${res.status_reserva}).`
@@ -1107,14 +1122,21 @@ async function encerrarReservaComEstado(
       }
     }
 
-    if (exc && freedSeats > 0) {
-      await tx.updateDoc('excursoes', exc.id, {
-        assentos_reservados_count: Math.max(
-          0,
-          Number(exc.assentos_reservados_count || 0) - freedSeats
-        ),
-        updatedAt: ts,
-      });
+    if (exc) {
+      const releasedLegalCount = freshRps.filter((rp) => rp.status === 'ATIVO' && rp.conta_capacidade_legal !== false).length;
+      const excursionPatch: Record<string, unknown> = { updatedAt: ts };
+      if (freedSeats > 0) excursionPatch.assentos_reservados_count = Math.max(0, Number(exc.assentos_reservados_count || 0) - freedSeats);
+      if (Number.isSafeInteger(Number(exc.passageiros_capacidade_legal_reservados))) {
+        excursionPatch.passageiros_capacidade_legal_reservados = Math.max(0, Number(exc.passageiros_capacidade_legal_reservados) - releasedLegalCount);
+      }
+      if (Array.isArray(exc.passageiros_reservados_ids)) {
+        const releasedIds = new Set(freshRps.filter((rp) => rp.status === 'ATIVO').map((rp) => rp.id_passageiro));
+        excursionPatch.passageiros_reservados_ids = exc.passageiros_reservados_ids.filter((id) => !releasedIds.has(id));
+      }
+      if (Object.keys(excursionPatch).length > 1) {
+        excursionPatch.revision_reservas = Number(exc.revision_reservas || 0) + 1;
+        await tx.updateDoc('excursoes', exc.id, excursionPatch);
+      }
     }
 
     await appendAuditRecord(store, tx, actor, {
