@@ -65,6 +65,7 @@ interface PagamentoDoc {
   valor_centavos: number;
   taxa_operadora_centavos?: number;
   valor_liquido_centavos?: number;
+  valor_estornado_centavos?: number;
   qtd_parcelas_maquininha?: number;
   situacao_liquidacao?: string;
   data_prevista_liquidacao?: string;
@@ -484,7 +485,7 @@ export async function registrarPagamento(
       data_pagamento: dataPag,
       referencia_externa: cleanText(payload.referencia_externa_transacao, 120),
       observacoes: cleanText(payload.comprovante_drive_file_id, 500),
-      chave_idempotencia: cleanText(payload.chave_idempotencia, 160),
+      chave_idempotencia: chaveIdempotencia,
     };
 
     await tx.setDoc('pagamentos', pagId, {
@@ -952,31 +953,67 @@ export async function estornarPagamento(
     );
   }
 
-  if (payload.chave_idempotencia) {
-    const dup = await store.listDocs<EstornoDoc>('estornos_pagamentos', {
-      filters: [
-        { field: 'chave_idempotencia', op: '==', value: payload.chave_idempotencia },
-      ],
+  const chaveIdempotencia = cleanText(payload.chave_idempotencia, 160);
+  const estornoId = chaveIdempotencia
+    ? deterministicOperationId('est', chaveIdempotencia)
+    : generateId('est');
+
+  const mesmoEstorno = (existing: EstornoDoc): boolean =>
+    existing.id_pagamento === payload.id_pagamento &&
+    existing.valor_estornado_centavos === valorEstornoCent &&
+    existing.motivo === motivo &&
+    (existing.forma_devolucao || 'PIX') === cleanText(payload.forma_devolucao || 'PIX', 60);
+
+  if (chaveIdempotencia) {
+    const dup = await store.getDoc<EstornoDoc>('estornos_pagamentos', estornoId);
+    if (dup) {
+      if (!mesmoEstorno(dup)) {
+        throw new OdysseyServiceError(
+          'CHAVE_IDEMPOTENCIA_REUTILIZADA',
+          'A chave de idempotência já foi utilizada com dados diferentes.'
+        );
+      }
+      return { idempotente: true, estorno: dup };
+    }
+    const legacyDup = await store.listDocs<EstornoDoc>('estornos_pagamentos', {
+      filters: [{ field: 'chave_idempotencia', op: '==', value: chaveIdempotencia }],
       limitCount: 2,
     });
-    if (dup[0]) {
-      return { idempotente: true, estorno: dup[0] };
+    if (legacyDup[0]) {
+      if (!mesmoEstorno(legacyDup[0])) {
+        throw new OdysseyServiceError(
+          'CHAVE_IDEMPOTENCIA_REUTILIZADA',
+          'A chave de idempotência já foi utilizada com dados diferentes.'
+        );
+      }
+      return { idempotente: true, estorno: legacyDup[0] };
     }
   }
 
   const [estornosPrevios, alocacoesPg] = await Promise.all([
-    store.listDocs<EstornoDoc>('estornos_pagamentos', {
+    store.listDocsAll<EstornoDoc>('estornos_pagamentos', {
       filters: [{ field: 'id_pagamento', op: '==', value: payload.id_pagamento }],
-      limitCount: 100,
     }),
-    store.listDocs<AlocacaoDoc>('alocacoes_pagamento', {
+    store.listDocsAll<AlocacaoDoc>('alocacoes_pagamento', {
       filters: [{ field: 'id_pagamento', op: '==', value: payload.id_pagamento }],
-      limitCount: 100,
     }),
   ]);
 
-  const estornoId = generateId('est');
+  let duplicateEstorno: EstornoDoc | null = null;
   await store.runTransaction(async (tx) => {
+    const existingEstorno = chaveIdempotencia
+      ? await tx.getDoc<EstornoDoc>('estornos_pagamentos', estornoId)
+      : null;
+    if (existingEstorno) {
+      if (!mesmoEstorno(existingEstorno)) {
+        throw new OdysseyServiceError(
+          'CHAVE_IDEMPOTENCIA_REUTILIZADA',
+          'A chave de idempotência já foi utilizada com dados diferentes.'
+        );
+      }
+      duplicateEstorno = existingEstorno;
+      return;
+    }
     const pg = await tx.getDoc<PagamentoDoc>('pagamentos', payload.id_pagamento);
     if (!pg) {
       throw new OdysseyServiceError('NAO_ENCONTRADO', 'Pagamento não encontrado.');
@@ -999,9 +1036,12 @@ export async function estornarPagamento(
       if (p) parcelaMap.set(pid, p);
     }
 
-    const totalJaEstornado = estornosPrevios.reduce(
-      (s, e) => s + Number(e.valor_estornado_centavos || 0),
-      0
+    const totalJaEstornado = Math.max(
+      Number(pg.valor_estornado_centavos || 0),
+      estornosPrevios.reduce(
+        (s, e) => s + Number(e.valor_estornado_centavos || 0),
+        0
+      )
     );
     const disponivelEstorno = Math.max(0, pg.valor_centavos - totalJaEstornado);
     if (valorEstornoCent > disponivelEstorno) {
@@ -1061,6 +1101,7 @@ export async function estornarPagamento(
 
     const novoTotalEstornado = totalJaEstornado + valorEstornoCent;
     await tx.updateDoc('pagamentos', pg.id, {
+      valor_estornado_centavos: novoTotalEstornado,
       status_pagamento:
         novoTotalEstornado >= pg.valor_centavos ? 'ESTORNADO' : pg.status_pagamento,
       observacoes: cleanText(
@@ -1111,6 +1152,9 @@ export async function estornarPagamento(
     });
   });
 
+  if (duplicateEstorno) {
+    return { idempotente: true, estorno: duplicateEstorno };
+  }
   return { estorno: await store.getDoc('estornos_pagamentos', estornoId) };
 }
 
