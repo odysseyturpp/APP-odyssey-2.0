@@ -14,7 +14,7 @@ import {
   buildExcursionWhatsAppMessage,
   buildWhatsAppShareUrl,
 } from '../src/lib/odyssey/whatsappMessage';
-import { InMemoryFirestoreStore } from '../src/services/firebase/storeAdapter';
+import { InMemoryFirestoreStore, type OdysseyStoreTransaction } from '../src/services/firebase/storeAdapter';
 import {
   OdysseyClient,
   OdysseyServiceError,
@@ -54,6 +54,24 @@ async function expectErrorCode(
     );
   }
   throw new Error(`Esperava erro "${expectedCode}" em "${context}", mas resolveu com sucesso.`);
+}
+
+class FailingAuxiliaryWriteStore extends InMemoryFirestoreStore {
+  async runTransaction<T>(
+    fn: (tx: OdysseyStoreTransaction) => Promise<T>
+  ): Promise<T> {
+    return super.runTransaction((tx) =>
+      fn({
+        ...tx,
+        setDoc: async (collectionName, id, data) => {
+          if (collectionName === 'excursao_servicos') {
+            throw new Error('Falha simulada ao gravar serviço auxiliar.');
+          }
+          await tx.setDoc(collectionName, id, data);
+        },
+      })
+    );
+  }
 }
 
 async function runTests(): Promise<void> {
@@ -1203,6 +1221,64 @@ async function runTests(): Promise<void> {
 
     const lancs = await client.listarLancamentosFinanceiros({ id_origem: venda1.id });
     assertEqual(lancs.length, 2, 'Gera lançamento RECEBER cliente e PAGAR fornecedor');
+  });
+
+  await test('Rollback integral da criação de excursão quando um item auxiliar falha', async () => {
+    const store = new FailingAuxiliaryWriteStore({
+      uid: 'uid-master-rollback',
+      email: 'odysseyturpp@gmail.com',
+      emailVerified: true,
+    });
+    const client = new OdysseyClient(store);
+    await client.getMe();
+
+    const veic = await client.salvarVeiculo({
+      nome_identificacao: 'Veículo Rollback',
+      tipo_transporte: 'MICRO_ONIBUS',
+      capacidade_legal_passageiros: 20,
+      qtd_assentos_fisicos_passageiros: 20,
+    });
+    const ponto = await client.salvarPontoEmbarque({
+      nome_ponto: 'Ponto Rollback',
+      cidade: 'Presidente Prudente',
+      uf: 'SP',
+    });
+
+    let failed = false;
+    try {
+      await client.criarExcursao({
+        titulo: 'Excursão Rollback',
+        destino: 'Destino de Teste',
+        data_saida: '2026-10-10',
+        data_retorno: '2026-10-11',
+        id_veiculo: veic.id,
+        qtd_base_planejada: 10,
+        preco_venda_padrao: 100,
+        chave_idempotencia: 'odyssey-rollback-auxiliary-test',
+        embarques: [
+          { id_ponto_embarque: ponto.id, ordem_parada: 1, horario_embarque: '06:00' },
+        ],
+        roteiro: [
+          { dia_numero: 1, titulo_atividade: 'Atividade de teste' },
+        ],
+        servicos: [
+          { categoria_servico: 'INGRESSO', nome_item: 'Serviço que falhará', esta_incluido: true },
+        ],
+      });
+    } catch {
+      failed = true;
+    }
+
+    assertEqual(failed, true, 'A falha auxiliar interrompe a criação');
+    assertEqual((await store.listDocsAll('excursoes')).length, 0, 'Nenhuma excursão parcial permanece');
+    assertEqual((await store.listDocsAll('assentos')).length, 0, 'Nenhum assento parcial permanece');
+    assertEqual((await store.listDocsAll('embarques')).length, 0, 'Nenhum embarque parcial permanece');
+    assertEqual((await store.listDocsAll('excursao_roteiro')).length, 0, 'Nenhum roteiro parcial permanece');
+    assertEqual((await store.listDocsAll('excursao_servicos')).length, 0, 'Nenhum serviço parcial permanece');
+    assertEqual((await store.listDocsAll('_meta_contadores')).length, 0, 'Contador sequencial é revertido');
+    const vehicleAfter = await store.getDoc<Record<string, unknown>>('veiculos', veic.id);
+    assertEqual(Array.isArray(vehicleAfter?.excursao_alocacoes), false, 'Alocação do veículo é revertida');
+    assertEqual(Number(vehicleAfter?.revision_alocacao || 0), 0, 'Revisão de alocação não avança');
   });
 
   await test('Integridade da cadeia SHA-256 de auditoria, detecção de fraude, reconciliação e Backup/Restore', async () => {
