@@ -99,25 +99,29 @@ async function runTests(): Promise<void> {
       perfil: 'OPERACIONAL',
       status: 'ATIVO',
     });
-    assertEqual(normalizedOwner.perfil, 'ADMINISTRADOR', 'Perfil legado normalizado para acesso completo');
+    assertEqual(normalizedOwner.perfil, 'ADMINISTRADOR', 'UI apresenta acesso integral ao proprietário');
+    const ownerStored = await store.getDoc<{ perfil: string }>('usuarios', me.usuario!.id);
+    assertEqual(ownerStored?.perfil, 'PROPRIETARIO_MASTER', 'Banco preserva identidade proprietária');
 
-    // Criar operador de atendimento e financeiro
+    // Criar sócios com acesso integral
     const opUser = await client.salvarUsuario({
       username: 'atendente_op',
       nome_completo: 'Atendente Operacional',
       email: 'operacional@odysseytur.com.br',
-      perfil: 'OPERACIONAL',
+      perfil: 'SOCIO',
       status: 'ATIVO',
     });
     const finUser = await client.salvarUsuario({
       username: 'analista_fin',
       nome_completo: 'Analista Financeiro',
       email: 'financeiro@odysseytur.com.br',
-      perfil: 'FINANCEIRO',
+      perfil: 'SOCIO',
       status: 'ATIVO',
     });
-    assertEqual(opUser.perfil, 'ADMINISTRADOR', 'Usuário criado com acesso completo');
-    assertEqual(finUser.perfil, 'ADMINISTRADOR', 'Segundo usuário criado com acesso completo');
+    assertEqual(opUser.perfil, 'ADMINISTRADOR', 'UI apresenta acesso integral ao sócio');
+    assertEqual(finUser.perfil, 'ADMINISTRADOR', 'UI apresenta acesso integral ao segundo sócio');
+    const partnerStored = await store.getDoc<{ perfil: string }>('usuarios', opUser.id);
+    assertEqual(partnerStored?.perfil, 'SOCIO', 'Banco registra sócio sem perfil operacional legado');
 
     // Troca contexto para usuário legado OPERACIONAL e valida acesso completo
     store.setAuthContext({
