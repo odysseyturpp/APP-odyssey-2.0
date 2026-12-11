@@ -645,6 +645,23 @@ async function runTests(): Promise<void> {
     });
     assert(Boolean((lapChildReservation as { reserva?: { id?: string } }).reserva?.id), 'Criança de colo sem assento pode ser registrada sem consumir capacidade legal quando marcada como isenta');
 
+    const capacityWinnerIndex = capacityAttempts.findIndex((r) => r.status === 'fulfilled');
+    const capacityWinner = (capacityAttempts[capacityWinnerIndex] as PromiseFulfilledResult<{ reserva: { id: string } }>).value;
+    await client.cancelarReserva({
+      id_reserva: capacityWinner.reserva.id,
+      motivo_cancelamento: 'Teste de liberação da capacidade legal',
+      regra_cancelamento_aplicada: 'ISENTO_TOTAL',
+    });
+    const remainingPassenger = capacityWinnerIndex === 0 ? pax2 : pax1;
+    const remainingClient = capacityWinnerIndex === 0 ? cli2 : cli1;
+    const remainingSeat = capacityWinnerIndex === 0 ? capacityDetail.assentos[1].id : capacityDetail.assentos[0].id;
+    const afterCancelReservation = await client.criarPreReserva({
+      id_excursao: capacityExc.excursao.id,
+      id_cliente: remainingClient.id,
+      passageiros: [{ id_passageiro: remainingPassenger.id, id_assento: remainingSeat, id_embarque: capacityBoardingId }],
+    });
+    assert(Boolean((afterCancelReservation as { reserva?: { id?: string } }).reserva?.id), 'Cancelar reserva libera contador atômico de capacidade legal');
+
     // Reserva duplicada para o mesmo passageiro na mesma excursão deve falhar
     await expectErrorCode(
       () =>
