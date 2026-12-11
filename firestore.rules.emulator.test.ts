@@ -72,7 +72,7 @@ async function run() {
     await seedActiveMember('uid-nonpartner', 'operacional@example.com', 'usr_nonpartner', true, 'OPERACIONAL');
     await seedActiveMember('uid-legacy-admin', 'admin-legado@example.com', 'usr_legacy_admin', true, 'ADMINISTRADOR');
     await seedActiveMember('uid-partner', 'socio@example.com', 'usr_partner', true, 'SOCIO');
-    await seedActiveMember('uid-master', 'odysseyturpp@gmail.com', 'usr_master', true, 'PROPRIETARIO_MASTER');
+    await seedActiveMember('uid-master', 'odysseyturpp@gmail.com', 'usr_master', true, 'ADMINISTRADOR'); // Perfil legado do proprietário
     await env.withSecurityRulesDisabled(async (context) => {
       await setDoc(doc(context.firestore(), 'sistema_bootstrap', 'master_lock'), {
         id: 'master_lock',
