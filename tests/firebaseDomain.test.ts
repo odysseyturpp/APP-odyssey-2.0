@@ -582,6 +582,14 @@ async function runTests(): Promise<void> {
       'VALIDACAO_DATA',
       'Impede editar excursão com data de retorno inexistente'
     );
+    await expectErrorCode(
+      () => client.atualizarExcursao({
+        id_excursao: exc1Id,
+        data_limite_quitacao: '2026-02-30',
+      }),
+      'VALIDACAO_DATA',
+      'Impede editar excursão com data limite de quitação inexistente'
+    );
 
     // Conflito de veículo no mesmo período
     await expectErrorCode(
