@@ -515,17 +515,17 @@ async function runTests(): Promise<void> {
       'Payload inválido não deixa uma segunda excursão'
     );
     await expectErrorCode(
-      () => client.criarExcursao({ ...payload, chave_idempotencia: 'capacidade-invalida', capacidade_legal_passageiros: 11 }),
+      () => client.criarExcursao({ ...payload, chave_idempotencia: 'capacidade-invalida', data_saida: '2027-02-13', data_retorno: '2027-02-15', capacidade_legal_passageiros: 11 }),
       'VALIDACAO_CAPACIDADE',
       'Capacidade acima do limite legal do veículo é rejeitada'
     );
     await expectErrorCode(
-      () => client.criarExcursao({ ...payload, chave_idempotencia: 'meta-invalida', qtd_base_planejada: 11 }),
+      () => client.criarExcursao({ ...payload, chave_idempotencia: 'meta-invalida', data_saida: '2027-02-16', data_retorno: '2027-02-18', qtd_base_planejada: 11 }),
       'VALIDACAO_META',
       'Meta acima da capacidade legal é rejeitada'
     );
     await expectErrorCode(
-      () => client.criarExcursao({ ...payload, chave_idempotencia: 'titulo-ausente', titulo: '   ' }),
+      () => client.criarExcursao({ ...payload, chave_idempotencia: 'titulo-ausente', data_saida: '2027-02-19', data_retorno: '2027-02-21', titulo: '   ' }),
       'VALIDACAO_OBRIGATORIA',
       'Título ausente é rejeitado antes de gravar'
     );
