@@ -916,6 +916,21 @@ export async function criarExcursao(
   const dataRetorno = cleanText(payload.data_retorno || dataSaida, 24);
   const chaveIdempotencia = cleanText(payload.chave_idempotencia, 160);
   const excId = chaveIdempotencia ? `exc_${await sha256Hex(chaveIdempotencia)}` : generateId('exc');
+  const quantidadeAuxiliar =
+    (payload.embarques?.filter((item) => !item.excluir && cleanText(item.id_ponto_embarque, 128)).length || 0) +
+    (payload.roteiro?.length || 0) +
+    (payload.servicos?.length || 0);
+  if (
+    (payload.embarques?.length || 0) > 100 ||
+    (payload.roteiro?.length || 0) > 100 ||
+    (payload.servicos?.length || 0) > 100 ||
+    quantidadeAuxiliar > 297
+  ) {
+    throw new OdysseyServiceError(
+      'LIMITE_DOCUMENTOS',
+      'A quantidade de itens auxiliares excede o limite seguro de gravação da excursão.'
+    );
+  }
   if (!titulo || !destino || !dataSaida || !payload.id_veiculo) {
     throw new OdysseyServiceError(
       'VALIDACAO_OBRIGATORIA',
@@ -1078,6 +1093,59 @@ export async function criarExcursao(
       });
     }
 
+    for (const raw of payload.embarques || []) {
+      if (raw.excluir || !cleanText(raw.id_ponto_embarque, 128)) continue;
+      const itemId = generateId('emb');
+      await tx.setDoc('embarques', itemId, {
+        id: itemId,
+        id_excursao: excId,
+        id_ponto_embarque: cleanText(raw.id_ponto_embarque, 128),
+        ordem: Math.min(100, Math.max(1, Math.trunc(Number(raw.ordem_parada ?? 1)))),
+        horario_previsto: cleanText(raw.horario_embarque, 24),
+        tolerancia_minutos: Math.max(0, Math.trunc(Number(raw.tolerancia_minutos ?? 10))),
+        observacoes: cleanText(raw.orientacao_local, 500),
+        status: cleanText(raw.status || 'ATIVO', 30),
+        updatedAt: ts,
+      });
+    }
+    for (const raw of payload.roteiro || []) {
+      const itemId = generateId('rot');
+      await tx.setDoc('excursao_roteiro', itemId, {
+        id: itemId,
+        id_excursao: excId,
+        dia_numero: Math.min(60, Math.max(1, Math.trunc(Number(raw.dia_numero || 1)))),
+        titulo_dia: cleanText(raw.titulo_atividade ?? raw.titulo_dia ?? 'Atividade', 180),
+        descricao_atividades: cleanText(raw.descricao_detalhada ?? raw.descricao_atividades ?? '', 2000),
+        horario_referencia: cleanText(raw.hora_inicio ?? raw.horario_referencia ?? '', 40),
+        data_atividade: cleanText(raw.data_atividade, 24),
+        hora_inicio: cleanText(raw.hora_inicio, 16),
+        hora_fim: cleanText(raw.hora_fim, 16),
+        ordem_no_dia: Math.max(1, Math.trunc(Number(raw.ordem_no_dia || 1))),
+        tipo_bloco: cleanText(raw.tipo_bloco || 'PASSEIO', 40),
+        local_ou_estabelecimento: cleanText(raw.local_ou_estabelecimento, 200),
+        orientacoes_passageiros: cleanText(raw.orientacoes_passageiros, 1000),
+        status: cleanText(raw.status || 'ATIVO', 30),
+        updatedAt: ts,
+      });
+    }
+    for (const raw of payload.servicos || []) {
+      const itemId = generateId('srv');
+      const idCatalogo = cleanText(raw.id_servico_catalogo, 128);
+      await tx.setDoc('excursao_servicos', itemId, {
+        id: itemId,
+        id_excursao: excId,
+        ...(idCatalogo ? { id_servico_catalogo: idCatalogo } : {}),
+        categoria_servico: cleanText(raw.categoria_servico || 'GERAL', 60),
+        nome_servico: cleanText(raw.nome_item ?? raw.nome_servico ?? 'Serviço', 180),
+        incluso: Boolean(raw.esta_incluido ?? raw.incluso ?? true),
+        valor_adicional_centavos: Math.max(0, toCentavos(raw.valor_opcional_referencia ?? raw.valor_adicional ?? 0)),
+        ordem_exibicao: Math.max(1, Math.trunc(Number(raw.ordem_exibicao || 1))),
+        observacoes: cleanText(raw.observacoes, 500),
+        status: cleanText(raw.status || 'ATIVO', 30),
+        updatedAt: ts,
+      });
+    }
+
     await appendAuditRecord(store, tx, actor, {
       acao: 'CRIAR_EXCURSAO',
       aba_entidade: 'EXCURSOES',
@@ -1090,25 +1158,6 @@ export async function criarExcursao(
   if (idempotente) {
     const det = await detalharExcursao(store, excId);
     return { ...det, idempotente: true };
-  }
-
-  if (Array.isArray(payload.embarques) && payload.embarques.length > 0) {
-    await salvarEmbarquesExcursao(store, {
-      id_excursao: excId,
-      itens: payload.embarques as Array<Record<string, unknown>>,
-    });
-  }
-  if (Array.isArray(payload.roteiro) && payload.roteiro.length > 0) {
-    await salvarRoteiroExcursao(store, {
-      id_excursao: excId,
-      itens: payload.roteiro,
-    });
-  }
-  if (Array.isArray(payload.servicos) && payload.servicos.length > 0) {
-    await salvarServicosExcursao(store, {
-      id_excursao: excId,
-      itens: payload.servicos,
-    });
   }
 
   return detalharExcursao(store, excId);
