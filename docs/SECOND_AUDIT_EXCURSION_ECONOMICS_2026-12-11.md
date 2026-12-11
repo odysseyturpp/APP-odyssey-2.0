@@ -37,6 +37,8 @@ A regra anterior permitia que qualquer membro ativo administrasse a lista de usu
 
 **Importante:** as regras novas ainda não foram publicadas no Firebase de produção. A validação em emulador não substitui revisão dos documentos reais de usuários nem homologação com contas reais.
 
+**Migração de perfis legados:** novas contas não proprietárias são persistidas como `SOCIO`; somente `SOCIO` e `PROPRIETARIO_MASTER` são aceitos como membros. Contas antigas com perfil `ADMINISTRADOR`, `OPERACIONAL`, `FINANCEIRO` ou `CONSULTA` ficam bloqueadas, exceto a conta proprietária identificada pelo e-mail e UID protegido em `master_lock`, que mantém acesso para corrigir o próprio perfil. Antes de liberar o sistema, o proprietário deve revisar os usuários cadastrados e editar cada sócio legítimo para normalizar o perfil.
+
 ### P1 — Passageiros pagantes, não pagantes e categorias tarifárias
 A ocupação atual contabiliza todos os passageiros ativos como `passageiros_totais_ativos`; o motor econômico usa essa quantidade para custos variáveis e as simulações usam uma tarifa única por passageiro. A reserva já contém categoria tarifária, desconto e identificação de criança de colo, mas o modelo econômico ainda não separa:
 - pessoas que ocupam assento;
