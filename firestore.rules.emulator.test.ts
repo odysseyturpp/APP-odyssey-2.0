@@ -63,6 +63,7 @@ async function run() {
   try {
     await seedActiveMember('uid-active', 'ativo@example.com', 'usr_active');
     await seedActiveMember('uid-inactive', 'inativo@example.com', 'usr_inactive', false);
+    await seedActiveMember('uid-mismatch', 'indice@example.com', 'usr_mismatch');
 
     const activeDb = env.authenticatedContext('uid-active', {
       email: 'ativo@example.com',
@@ -259,6 +260,23 @@ async function run() {
       titulo: 'E-mail não verificado',
       destino: 'Aparecida',
       data_saida: '2027-02-13',
+      capacidade_legal_passageiros: 10,
+      preco_venda_padrao_centavos: 5000,
+      status: 'ABERTA',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    }));
+
+    const mismatchedIdentityDb = env.authenticatedContext('uid-mismatch', {
+      email: 'outro-email@example.com',
+      email_verified: true,
+    }).firestore();
+    await assertFails(setDoc(doc(mismatchedIdentityDb, 'excursoes', 'exc_uid_mismatch_denied'), {
+      id: 'exc_uid_mismatch_denied',
+      codigo_excursao: 'EXC-9006',
+      titulo: 'Vínculo UID e e-mail incompatível',
+      destino: 'Aparecida',
+      data_saida: '2027-02-15',
       capacidade_legal_passageiros: 10,
       preco_venda_padrao_centavos: 5000,
       status: 'ABERTA',
