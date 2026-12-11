@@ -11,6 +11,7 @@ import {
   datasSeSobrepoem,
   generateId,
   nextSequentialCode,
+  sha256Hex,
 } from './helpers';
 import {
   OdysseyServiceError,
@@ -40,6 +41,7 @@ import type {
   SalvarCustoExcursaoPayload,
   SalvarItensExcursaoPayload,
   ServicoExcursaoRegistro,
+  StatusExcursao,
   VeiculoRegistro,
 } from '../../types/odyssey';
 
@@ -913,11 +915,77 @@ export async function criarExcursao(
   const destino = cleanText(payload.destino, 160);
   const dataSaida = cleanText(payload.data_saida, 24);
   const dataRetorno = cleanText(payload.data_retorno || dataSaida, 24);
+  const isIsoDate = (value: string): boolean => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+    const [year, month, day] = value.split('-').map(Number);
+    const date = new Date(Date.UTC(year, month - 1, day));
+    return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day;
+  };
+  const chaveIdempotencia = cleanText(payload.chave_idempotencia, 160);
+  const excId = chaveIdempotencia ? `exc_${await sha256Hex(chaveIdempotencia)}` : generateId('exc');
+  if ((payload.cidades_roteiro?.length || 0) > 20) {
+    throw new OdysseyServiceError('VALIDACAO_ROTEIRO', 'A excursão aceita no máximo 20 cidades no roteiro.');
+  }
+  const quantidadeAuxiliar =
+    (payload.embarques?.filter((item) => !item.excluir && cleanText(item.id_ponto_embarque, 128)).length || 0) +
+    (payload.roteiro?.length || 0) +
+    (payload.servicos?.length || 0);
+  if (
+    (payload.embarques?.length || 0) > 100 ||
+    (payload.roteiro?.length || 0) > 100 ||
+    (payload.servicos?.length || 0) > 100 ||
+    quantidadeAuxiliar > 297
+  ) {
+    throw new OdysseyServiceError(
+      'LIMITE_DOCUMENTOS',
+      'A quantidade de itens auxiliares excede o limite seguro de gravação da excursão.'
+    );
+  }
+  const sinalMinimoPercentual = Number(payload.sinal_minimo_percentual ?? 30);
+  if (!Number.isFinite(sinalMinimoPercentual) || sinalMinimoPercentual < 0 || sinalMinimoPercentual > 100) {
+    throw new OdysseyServiceError('VALIDACAO_SINAL', 'O percentual de sinal deve ficar entre 0 e 100.');
+  }
+  for (const item of payload.embarques || []) {
+    if (item.excluir || !cleanText(item.id_ponto_embarque, 128)) continue;
+    const ordem = Number(item.ordem_parada ?? 1);
+    const tolerancia = Number(item.tolerancia_minutos ?? 10);
+    if (!Number.isInteger(ordem) || ordem < 1 || ordem > 100 || !Number.isInteger(tolerancia) || tolerancia < 0) {
+      throw new OdysseyServiceError('VALIDACAO_EMBARQUE', 'Revise a ordem e a tolerância dos pontos de embarque.');
+    }
+  }
+  for (const item of payload.roteiro || []) {
+    const dia = Number(item.dia_numero ?? 1);
+    const ordem = Number(item.ordem_no_dia ?? 1);
+    const tituloDia = cleanText(item.titulo_atividade ?? item.titulo_dia ?? 'Atividade', 180);
+    if (!Number.isInteger(dia) || dia < 1 || dia > 60 || !Number.isInteger(ordem) || ordem < 1 || !tituloDia) {
+      throw new OdysseyServiceError('VALIDACAO_ROTEIRO', 'Revise o dia, a ordem e o título dos itens do roteiro.');
+    }
+  }
+  for (const item of payload.servicos || []) {
+    const valor = Number(item.valor_opcional_referencia ?? item.valor_adicional ?? 0);
+    const ordem = Number(item.ordem_exibicao ?? 1);
+    const nome = cleanText(item.nome_item ?? item.nome_servico ?? 'Serviço', 180);
+    if (!Number.isFinite(valor) || valor < 0 || !Number.isInteger(ordem) || ordem < 1 || !nome) {
+      throw new OdysseyServiceError('VALIDACAO_SERVICO', 'Revise o nome, a ordem e o valor dos serviços da excursão.');
+    }
+  }
   if (!titulo || !destino || !dataSaida || !payload.id_veiculo) {
     throw new OdysseyServiceError(
       'VALIDACAO_OBRIGATORIA',
       'Informe título, destino, data de saída e veículo da excursão.'
     );
+  }
+  if (!isIsoDate(dataSaida) || !isIsoDate(dataRetorno)) {
+    throw new OdysseyServiceError('VALIDACAO_DATA', 'Informe datas válidas no formato AAAA-MM-DD.');
+  }
+  if (payload.data_limite_quitacao && !isIsoDate(cleanText(payload.data_limite_quitacao, 24))) {
+    throw new OdysseyServiceError('VALIDACAO_DATA', 'A data limite de quitação é inválida.');
+  }
+  if (!Number.isFinite(Number(payload.preco_venda_padrao))) {
+    throw new OdysseyServiceError('VALIDACAO_PRECO', 'Informe um preço de venda válido.');
+  }
+  if (payload.status && !(['PLANEJAMENTO', 'ABERTA', 'LOTADA', 'CONFIRMADA', 'EM_ANDAMENTO', 'CONCLUIDA', 'CANCELADA'] as StatusExcursao[]).includes(payload.status)) {
+    throw new OdysseyServiceError('VALIDACAO_STATUS', 'O status informado para a excursão é inválido.');
   }
   if (dataRetorno < dataSaida) {
     throw new OdysseyServiceError(
@@ -926,42 +994,11 @@ export async function criarExcursao(
     );
   }
 
-  if (payload.chave_idempotencia) {
-    const dup = await store.listDocs<ExcursaoDoc>('excursoes', {
-      filters: [
-        {
-          field: 'chave_idempotencia',
-          op: '==',
-          value: payload.chave_idempotencia,
-        },
-      ],
-      limitCount: 2,
-    });
-    if (dup[0]) {
-      const det = await detalharExcursao(store, dup[0].id);
+  if (chaveIdempotencia) {
+    const dup = await store.getDoc<ExcursaoDoc>('excursoes', excId);
+    if (dup) {
+      const det = await detalharExcursao(store, excId);
       return { ...det, idempotente: true };
-    }
-  }
-
-  const allExcursoes = await store.listDocs<ExcursaoDoc>('excursoes', {
-    filters: [{ field: 'id_veiculo', op: '==', value: payload.id_veiculo }],
-    limitCount: 200,
-  });
-
-  for (const other of allExcursoes) {
-    if (['CANCELADA', 'CONCLUIDA'].includes(other.status)) continue;
-    if (
-      datasSeSobrepoem(
-        dataSaida,
-        dataRetorno,
-        other.data_saida,
-        other.data_retorno || other.data_saida
-      )
-    ) {
-      throw new OdysseyServiceError(
-        'CONFLITO_VEICULO',
-        `O veículo já está alocado na excursão ${other.codigo_excursao} (${other.titulo}) no mesmo período.`
-      );
     }
   }
 
@@ -973,8 +1010,49 @@ export async function criarExcursao(
     );
   }
 
-  const excId = generateId('exc');
-  await store.runTransaction(async (tx) => {
+  let idempotente = false;
+  let transacaoConcluida = false;
+  for (let tentativaAgenda = 0; tentativaAgenda < 4 && !transacaoConcluida; tentativaAgenda++) {
+    const veiculoAgenda = await store.getDoc<VeiculoRegistro>('veiculos', payload.id_veiculo);
+    if (!veiculoAgenda) {
+      throw new OdysseyServiceError('NAO_ENCONTRADO', 'Veículo não encontrado.');
+    }
+    const excursoesDoVeiculo = await store.listDocs<ExcursaoDoc>('excursoes', {
+      filters: [{ field: 'id_veiculo', op: '==', value: payload.id_veiculo }],
+      limitCount: 1000,
+    });
+    if (excursoesDoVeiculo.length >= 1000) {
+      throw new OdysseyServiceError(
+        'AGENDA_VEICULO_LIMIT',
+        'A agenda deste veículo excedeu o limite de segurança para validação automática. Solicite revisão antes de cadastrar outra excursão.'
+      );
+    }
+    for (const other of excursoesDoVeiculo) {
+      if (other.id === excId || ['CANCELADA', 'CONCLUIDA'].includes(other.status)) continue;
+      if (
+        datasSeSobrepoem(
+          dataSaida,
+          dataRetorno,
+          other.data_saida,
+          other.data_retorno || other.data_saida
+        )
+      ) {
+        throw new OdysseyServiceError(
+          'CONFLITO_VEICULO',
+          `O veículo já está alocado na excursão ${other.codigo_excursao} (${other.titulo}) no mesmo período.`
+        );
+      }
+    }
+
+    try {
+      await store.runTransaction(async (tx) => {
+    if (chaveIdempotencia) {
+      const duplicate = await tx.getDoc<ExcursaoDoc>('excursoes', excId);
+      if (duplicate) {
+        idempotente = true;
+        return;
+      }
+    }
     const veiculo = await tx.getDoc<VeiculoRegistro>('veiculos', payload.id_veiculo);
     if (!veiculo) {
       throw new OdysseyServiceError('NAO_ENCONTRADO', 'Veículo não encontrado.');
@@ -986,11 +1064,54 @@ export async function criarExcursao(
       );
     }
 
-    const capLegal = Math.min(
-      Math.max(1, Math.trunc(Number(payload.capacidade_legal_passageiros ?? veiculo.capacidade_legal_passageiros))),
-      200
-    );
-    const qtdFisicos = Math.max(1, Math.trunc(Number(veiculo.qtd_assentos_fisicos_passageiros || capLegal)));
+    // Se o veículo mudou desde a leitura da agenda, aborta e repete a consulta.
+    // A gravação de updatedAt abaixo serializa criações concorrentes no mesmo veículo.
+    if (
+      Number(veiculo.agenda_revision ?? 0) !== Number(veiculoAgenda.agenda_revision ?? 0) ||
+      veiculo.updatedAt !== veiculoAgenda.updatedAt
+    ) {
+      throw new OdysseyServiceError(
+        'AGENDA_VEICULO_ALTERADA',
+        'A agenda do veículo foi alterada durante o cadastro; a validação será refeita.'
+      );
+    }
+
+    const capLegal = Math.trunc(Number(
+      payload.capacidade_legal_passageiros ?? veiculo.capacidade_legal_passageiros
+    ));
+    const qtdFisicos = Math.trunc(Number(
+      veiculo.qtd_assentos_fisicos_passageiros || capLegal
+    ));
+    if (
+      !Number.isInteger(capLegal) || capLegal < 1 || capLegal > 200 ||
+      capLegal > Number(veiculo.capacidade_legal_passageiros) ||
+      !Number.isInteger(qtdFisicos) || qtdFisicos < 1 || qtdFisicos > 200 ||
+      capLegal > qtdFisicos
+    ) {
+      throw new OdysseyServiceError(
+        'VALIDACAO_CAPACIDADE',
+        'A capacidade legal deve ser positiva e não pode exceder a capacidade legal ou física do veículo.'
+      );
+    }
+    const qtdMinima = Math.trunc(Number(
+      payload.qtd_minima_viabilidade ?? payload.qtd_base_planejada ?? capLegal
+    ));
+    const qtdBase = Math.trunc(Number(payload.qtd_base_planejada ?? capLegal));
+    if (
+      !Number.isInteger(qtdMinima) || qtdMinima < 1 || qtdMinima > capLegal ||
+      !Number.isInteger(qtdBase) || qtdBase < 1 || qtdBase > capLegal
+    ) {
+      throw new OdysseyServiceError(
+        'VALIDACAO_META',
+        'A meta mínima e a quantidade base planejada devem ficar entre 1 e a capacidade legal.'
+      );
+    }
+    if (4 + qtdFisicos + quantidadeAuxiliar > 500) {
+      throw new OdysseyServiceError(
+        'LIMITE_DOCUMENTOS',
+        'A quantidade de assentos e itens auxiliares excede o limite de gravação do Firestore.'
+      );
+    }
     const { dias, noites } = calcularDiasNoites(dataSaida, dataRetorno);
 
     const codigo =
@@ -998,6 +1119,12 @@ export async function criarExcursao(
       (await nextSequentialCode(store, tx, 'excursoes', 'EXC'));
 
     const ts = store.serverTimestampValue();
+    // Escrita no documento do veículo funciona como mutex transacional:
+    // outra criação concorrente para este veículo terá de repetir a leitura da agenda.
+    await tx.updateDoc('veiculos', veiculo.id, {
+      agenda_revision: Number(veiculo.agenda_revision ?? 0) + 1,
+      updatedAt: ts,
+    });
     const excDoc: ExcursaoDoc = {
       id: excId,
       codigo_excursao: codigo,
@@ -1027,16 +1154,13 @@ export async function criarExcursao(
       qtd_assentos_fisicos_passageiros: qtdFisicos,
       qtd_assentos_bloqueados: 0,
       assentos_reservados_count: 0,
-      qtd_minima_viabilidade: Math.max(
-        1,
-        Math.trunc(Number(payload.qtd_minima_viabilidade ?? payload.qtd_base_planejada ?? capLegal))
-      ),
-      qtd_base_planejada: Math.max(1, Math.trunc(Number(payload.qtd_base_planejada || capLegal))),
+      qtd_minima_viabilidade: qtdMinima,
+      qtd_base_planejada: qtdBase,
       cidades_roteiro: sanitizeCidadesRoteiro(payload.cidades_roteiro),
       preco_venda_padrao_centavos: precoCentavos,
-      sinal_minimo_percentual: Number(payload.sinal_minimo_percentual ?? 30),
+      sinal_minimo_percentual: sinalMinimoPercentual,
       data_limite_quitacao: cleanText(payload.data_limite_quitacao, 24),
-      chave_idempotencia: cleanText(payload.chave_idempotencia, 160),
+      chave_idempotencia: chaveIdempotencia,
       status: payload.status || 'ABERTA',
     };
 
@@ -1077,6 +1201,59 @@ export async function criarExcursao(
       });
     }
 
+    for (const raw of payload.embarques || []) {
+      if (raw.excluir || !cleanText(raw.id_ponto_embarque, 128)) continue;
+      const itemId = generateId('emb');
+      await tx.setDoc('embarques', itemId, {
+        id: itemId,
+        id_excursao: excId,
+        id_ponto_embarque: cleanText(raw.id_ponto_embarque, 128),
+        ordem: Math.trunc(Number(raw.ordem_parada ?? 1)),
+        horario_previsto: cleanText(raw.horario_embarque, 24),
+        tolerancia_minutos: Math.max(0, Math.trunc(Number(raw.tolerancia_minutos ?? 10))),
+        observacoes: cleanText(raw.orientacao_local, 500),
+        status: cleanText(raw.status || 'ATIVO', 30),
+        updatedAt: ts,
+      });
+    }
+    for (const raw of payload.roteiro || []) {
+      const itemId = generateId('rot');
+      await tx.setDoc('excursao_roteiro', itemId, {
+        id: itemId,
+        id_excursao: excId,
+        dia_numero: Math.trunc(Number(raw.dia_numero ?? 1)),
+        titulo_dia: cleanText(raw.titulo_atividade ?? raw.titulo_dia ?? 'Atividade', 180),
+        descricao_atividades: cleanText(raw.descricao_detalhada ?? raw.descricao_atividades ?? '', 2000),
+        horario_referencia: cleanText(raw.hora_inicio ?? raw.horario_referencia ?? '', 40),
+        data_atividade: cleanText(raw.data_atividade, 24),
+        hora_inicio: cleanText(raw.hora_inicio, 16),
+        hora_fim: cleanText(raw.hora_fim, 16),
+        ordem_no_dia: Math.max(1, Math.trunc(Number(raw.ordem_no_dia || 1))),
+        tipo_bloco: cleanText(raw.tipo_bloco || 'PASSEIO', 40),
+        local_ou_estabelecimento: cleanText(raw.local_ou_estabelecimento, 200),
+        orientacoes_passageiros: cleanText(raw.orientacoes_passageiros, 1000),
+        status: cleanText(raw.status || 'ATIVO', 30),
+        updatedAt: ts,
+      });
+    }
+    for (const raw of payload.servicos || []) {
+      const itemId = generateId('srv');
+      const idCatalogo = cleanText(raw.id_servico_catalogo, 128);
+      await tx.setDoc('excursao_servicos', itemId, {
+        id: itemId,
+        id_excursao: excId,
+        ...(idCatalogo ? { id_servico_catalogo: idCatalogo } : {}),
+        categoria_servico: cleanText(raw.categoria_servico || 'GERAL', 60),
+        nome_servico: cleanText(raw.nome_item ?? raw.nome_servico ?? 'Serviço', 180),
+        incluso: Boolean(raw.esta_incluido ?? raw.incluso ?? true),
+        valor_adicional_centavos: toCentavos(raw.valor_opcional_referencia ?? raw.valor_adicional ?? 0),
+        ordem_exibicao: Math.max(1, Math.trunc(Number(raw.ordem_exibicao || 1))),
+        observacoes: cleanText(raw.observacoes, 500),
+        status: cleanText(raw.status || 'ATIVO', 30),
+        updatedAt: ts,
+      });
+    }
+
     await appendAuditRecord(store, tx, actor, {
       acao: 'CRIAR_EXCURSAO',
       aba_entidade: 'EXCURSOES',
@@ -1084,25 +1261,58 @@ export async function criarExcursao(
       motivo: `${codigo} - ${titulo}`,
       dados_depois: excDoc,
     });
-  });
+      }).catch((error: unknown) => {
+        if (error instanceof OdysseyServiceError) throw error;
+    const firebaseCode = String(
+      (error as { code?: unknown } | null)?.code || 'unknown'
+    );
+    if (firebaseCode.includes('permission-denied')) {
+      throw new OdysseyServiceError(
+        'FIRESTORE_PERMISSION_DENIED',
+        'O Firestore recusou a gravação da excursão. Nenhum registro desta transação foi confirmado; verifique a autorização e os dados enviados.',
+        { firebaseCode, operation: 'CRIAR_EXCURSAO' }
+      );
+    }
+    if (
+      firebaseCode.includes('unavailable') ||
+      firebaseCode.includes('deadline-exceeded') ||
+      firebaseCode.includes('network')
+    ) {
+      throw new OdysseyServiceError(
+        'FIRESTORE_CONNECTION_FAILED',
+        'A conexão com o Firestore falhou durante o cadastro. A operação não foi confirmada; tente novamente com a mesma sessão.',
+        { firebaseCode, operation: 'CRIAR_EXCURSAO' }
+      );
+    }
+        throw new OdysseyServiceError(
+          'FIRESTORE_TRANSACTION_FAILED',
+          'Não foi possível concluir a gravação da excursão. Nenhum registro desta transação foi confirmado.',
+          { firebaseCode, operation: 'CRIAR_EXCURSAO' }
+        );
+      });
+      transacaoConcluida = true;
+    } catch (error) {
+      if (
+        error instanceof OdysseyServiceError &&
+        error.code === 'AGENDA_VEICULO_ALTERADA' &&
+        tentativaAgenda < 3
+      ) {
+        continue;
+      }
+      throw error;
+    }
+  }
 
-  if (Array.isArray(payload.embarques) && payload.embarques.length > 0) {
-    await salvarEmbarquesExcursao(store, {
-      id_excursao: excId,
-      itens: payload.embarques as Array<Record<string, unknown>>,
-    });
+  if (!transacaoConcluida) {
+    throw new OdysseyServiceError(
+      'CONFLITO_CONCORRENCIA',
+      'Não foi possível confirmar a agenda do veículo após várias tentativas. Atualize a tela e tente novamente.'
+    );
   }
-  if (Array.isArray(payload.roteiro) && payload.roteiro.length > 0) {
-    await salvarRoteiroExcursao(store, {
-      id_excursao: excId,
-      itens: payload.roteiro,
-    });
-  }
-  if (Array.isArray(payload.servicos) && payload.servicos.length > 0) {
-    await salvarServicosExcursao(store, {
-      id_excursao: excId,
-      itens: payload.servicos,
-    });
+
+  if (idempotente) {
+    const det = await detalharExcursao(store, excId);
+    return { ...det, idempotente: true };
   }
 
   return detalharExcursao(store, excId);

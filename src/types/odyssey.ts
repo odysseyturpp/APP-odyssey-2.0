@@ -184,6 +184,8 @@ export interface SalvarVeiculoPayload {
   capacidade_legal_passageiros: number;
   qtd_assentos_fisicos_passageiros: number;
   qtd_assentos_tripulacao_cabine?: number;
+  agenda_revision?: number;
+  updatedAt?: string;
   qtd_andares?: number;
   layout_mapa_json?: string | Array<Record<string, unknown>>;
   possui_ar_condicionado?: boolean;

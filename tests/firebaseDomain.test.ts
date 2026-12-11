@@ -14,7 +14,7 @@ import {
   buildExcursionWhatsAppMessage,
   buildWhatsAppShareUrl,
 } from '../src/lib/odyssey/whatsappMessage';
-import { InMemoryFirestoreStore } from '../src/services/firebase/storeAdapter';
+import { InMemoryFirestoreStore, type OdysseyStoreTransaction } from '../src/services/firebase/storeAdapter';
 import {
   OdysseyClient,
   OdysseyServiceError,
@@ -400,6 +400,239 @@ async function runTests(): Promise<void> {
       (cancelled.reserva as { status_reserva: string }).status_reserva,
       'CANCELADA',
       'OPERACIONAL cancela pré-reserva sem bloqueio'
+    );
+  });
+
+  await test('Criação de excursão idempotente e atômica com itens auxiliares', async () => {
+    const store = new InMemoryFirestoreStore({
+      uid: 'uid-master-exc-atomic',
+      email: 'odysseyturpp@gmail.com',
+      emailVerified: true,
+    });
+    const client = new OdysseyClient(store);
+    await client.getMe();
+
+    const veiculo = await client.salvarVeiculo({
+      nome_identificacao: 'Micro teste atomicidade',
+      tipo_transporte: 'MICRO_ONIBUS',
+      capacidade_legal_passageiros: 10,
+      qtd_assentos_fisicos_passageiros: 12,
+    });
+    const ponto = await client.salvarPontoEmbarque({
+      nome_ponto: 'Ponto teste atomicidade',
+      cidade: 'Presidente Prudente',
+      uf: 'SP',
+    });
+
+    const payload = {
+      chave_idempotencia: 'teste-excursao-atomicidade-20261210',
+      titulo: 'Excursão de teste atômica',
+      destino: 'Foz do Iguaçu',
+      uf_destino: 'PR',
+      data_saida: '2027-02-10',
+      data_retorno: '2027-02-12',
+      id_veiculo: veiculo.id,
+      capacidade_legal_passageiros: 10,
+      qtd_base_planejada: 8,
+      preco_venda_padrao: 750,
+      status: 'ABERTA' as const,
+      embarques: [{
+        id_ponto_embarque: ponto.id,
+        ordem_parada: 1,
+        horario_embarque: '06:00',
+      }],
+      roteiro: [{
+        dia_numero: 1,
+        titulo_atividade: 'Chegada e passeio',
+        tipo_bloco: 'PASSEIO',
+      }],
+      servicos: [{
+        categoria_servico: 'PASSEIO',
+        nome_item: 'Ingresso incluso',
+        esta_incluido: true,
+        valor_opcional_referencia: 0,
+      }],
+    };
+
+    const [first, concurrent] = await Promise.all([
+      client.criarExcursao(payload),
+      client.criarExcursao(payload),
+    ]);
+    assertEqual(first.excursao.id, concurrent.excursao.id, 'Chamadas concorrentes com a mesma chave retornam o mesmo ID');
+    assertEqual(
+      (await store.listDocs('excursoes', {
+        filters: [{ field: 'chave_idempotencia', op: '==', value: payload.chave_idempotencia }],
+      })).length,
+      1,
+      'Uma única excursão persiste para a mesma chave'
+    );
+    assertEqual(
+      (await store.listDocs('assentos', {
+        filters: [{ field: 'id_excursao', op: '==', value: first.excursao.id }],
+      })).length,
+      12,
+      'Quantidade de assentos segue a capacidade física do veículo'
+    );
+    assertEqual(
+      (await store.listDocs('embarques', {
+        filters: [{ field: 'id_excursao', op: '==', value: first.excursao.id }],
+      })).length,
+      1,
+      'Embarque é gravado junto da criação'
+    );
+    assertEqual(
+      (await store.listDocs('excursao_roteiro', {
+        filters: [{ field: 'id_excursao', op: '==', value: first.excursao.id }],
+      })).length,
+      1,
+      'Roteiro é gravado junto da criação'
+    );
+    assertEqual(
+      (await store.listDocs('excursao_servicos', {
+        filters: [{ field: 'id_excursao', op: '==', value: first.excursao.id }],
+      })).length,
+      1,
+      'Serviço é gravado junto da criação'
+    );
+    assertEqual(
+      (await store.listDocs('auditoria', {
+        filters: [{ field: 'id_entidade', op: '==', value: first.excursao.id }],
+      })).length,
+      1,
+      'Auditoria é criada uma única vez'
+    );
+    const contador = await store.getDoc<{ proximo_numero: number }>('_meta_contadores', 'excursoes');
+    assertEqual(contador?.proximo_numero, 2, 'Reenvio concorrente não consome código sequencial adicional');
+
+    const veiculoConcorrencia = await client.salvarVeiculo({
+      nome_identificacao: 'Micro teste conflito concorrente',
+      tipo_transporte: 'MICRO_ONIBUS',
+      capacidade_legal_passageiros: 10,
+      qtd_assentos_fisicos_passageiros: 10,
+    });
+    const baseConcorrente = {
+      ...payload,
+      id_veiculo: veiculoConcorrencia.id,
+      data_saida: '2027-03-10',
+      data_retorno: '2027-03-12',
+    };
+    const concorrentes = await Promise.allSettled([
+      client.criarExcursao({
+        ...baseConcorrente,
+        chave_idempotencia: 'concorrencia-veiculo-a-20261210',
+        titulo: 'Concorrência veículo A',
+      }),
+      client.criarExcursao({
+        ...baseConcorrente,
+        chave_idempotencia: 'concorrencia-veiculo-b-20261210',
+        titulo: 'Concorrência veículo B',
+      }),
+    ]);
+    assertEqual(
+      concorrentes.filter((result) => result.status === 'fulfilled').length,
+      1,
+      'Somente uma excursão concorrente pode ocupar o mesmo veículo e período'
+    );
+    assertEqual(
+      concorrentes.filter(
+        (result) => result.status === 'rejected' &&
+          (result.reason as { code?: string })?.code === 'CONFLITO_VEICULO'
+      ).length,
+      1,
+      'A segunda criação concorrente recebe conflito de veículo'
+    );
+
+    await expectErrorCode(
+      () => client.criarExcursao({ ...payload, chave_idempotencia: 'data-invalida', data_saida: '2027-02-31' }),
+      'VALIDACAO_DATA',
+      'Data inválida rejeitada antes de qualquer gravação'
+    );
+    assertEqual(
+      (await store.listDocs('excursoes')).length,
+      2,
+      'Payload inválido não deixa uma segunda excursão'
+    );
+    await expectErrorCode(
+      () => client.criarExcursao({ ...payload, chave_idempotencia: 'capacidade-invalida', data_saida: '2027-02-13', data_retorno: '2027-02-15', capacidade_legal_passageiros: 11 }),
+      'VALIDACAO_CAPACIDADE',
+      'Capacidade acima do limite legal do veículo é rejeitada'
+    );
+    await expectErrorCode(
+      () => client.criarExcursao({ ...payload, chave_idempotencia: 'meta-invalida', data_saida: '2027-02-16', data_retorno: '2027-02-18', qtd_base_planejada: 11 }),
+      'VALIDACAO_META',
+      'Meta acima da capacidade legal é rejeitada'
+    );
+    await expectErrorCode(
+      () => client.criarExcursao({ ...payload, chave_idempotencia: 'titulo-ausente', data_saida: '2027-02-19', data_retorno: '2027-02-21', titulo: '   ' }),
+      'VALIDACAO_OBRIGATORIA',
+      'Título ausente é rejeitado antes de gravar'
+    );
+    assertEqual(
+      (await store.listDocs('excursoes')).length,
+      2,
+      'Validações de capacidade, meta e campos obrigatórios não deixam registros parciais'
+    );
+  });
+
+  await test('Falha injetada na auditoria reverte toda a criação da excursão', async () => {
+    let failAudit = false;
+    class FailingAuditStore extends InMemoryFirestoreStore {
+      override runTransaction<T>(
+        fn: (tx: OdysseyStoreTransaction) => Promise<T>
+      ): Promise<T> {
+        return super.runTransaction((tx) => fn({
+          ...tx,
+          setDoc: async (collectionName, id, data) => {
+            if (failAudit && collectionName === 'auditoria') {
+              throw new Error('Falha de auditoria injetada para teste.');
+            }
+            await tx.setDoc(collectionName, id, data);
+          },
+        }));
+      }
+    }
+
+    const store = new FailingAuditStore({
+      uid: 'uid-master-exc-failure',
+      email: 'odysseyturpp@gmail.com',
+      emailVerified: true,
+    });
+    const client = new OdysseyClient(store);
+    await client.getMe();
+    const veiculo = await client.salvarVeiculo({
+      nome_identificacao: 'Veículo falha transacional',
+      tipo_transporte: 'MICRO_ONIBUS',
+      capacidade_legal_passageiros: 8,
+      qtd_assentos_fisicos_passageiros: 8,
+    });
+
+    const auditoriasAntes = (await store.listDocs('auditoria')).length;
+    failAudit = true;
+    await expectErrorCode(
+      () => client.criarExcursao({
+        chave_idempotencia: 'falha-auditoria-atomicidade',
+        titulo: 'Excursão com falha simulada',
+        destino: 'Aparecida',
+        data_saida: '2027-03-10',
+        data_retorno: '2027-03-10',
+        id_veiculo: veiculo.id,
+        capacidade_legal_passageiros: 8,
+        qtd_base_planejada: 6,
+        preco_venda_padrao: 300,
+        status: 'ABERTA',
+      }),
+      'FIRESTORE_TRANSACTION_FAILED',
+      'Falha no registro de auditoria é propagada'
+    );
+    failAudit = false;
+
+    assertEqual((await store.listDocs('excursoes')).length, 0, 'Nenhuma excursão parcial permanece');
+    assertEqual((await store.listDocs('assentos')).length, 0, 'Nenhum assento parcial permanece');
+    assertEqual((await store.listDocs('_meta_contadores')).length, 0, 'Contador não é consumido em transação revertida');
+    assertEqual(
+      (await store.listDocs('auditoria')).length,
+      auditoriasAntes,
+      'Falha na criação não acrescenta auditoria parcial'
     );
   });
 
