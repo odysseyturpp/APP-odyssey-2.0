@@ -390,18 +390,31 @@ async function runTests(): Promise<void> {
     assertEqual(atomicDetail.embarques.length, 1, 'Criação grava embarques na transação principal');
     assertEqual(atomicDetail.roteiro.length, 1, 'Criação grava roteiro na transação principal');
     assertEqual(atomicDetail.servicos.length, 1, 'Criação grava serviços na transação principal');
-    const retryExc = await client.criarExcursao({
+    const retryPayload = {
       titulo: 'Bonito Feriado',
       destino: 'Bonito',
+      uf_destino: 'MS',
+      modalidade: 'PERSONALIZADA',
       data_saida: '2026-09-04',
       data_retorno: '2026-09-08',
       id_veiculo: veic.id,
+      capacidade_legal_passageiros: 24,
       qtd_base_planejada: 20,
       preco_venda_padrao: 1800,
+      status: 'ABERTA' as const,
+      embarques: [{ id_ponto_embarque: ponto.id, ordem_parada: 1, horario_embarque: '06:00' }],
+      roteiro: [{ dia_numero: 1, titulo_atividade: 'Chegada', descricao_detalhada: 'Roteiro inicial' }],
+      servicos: [{ categoria_servico: 'INGRESSO', nome_item: 'Ingresso do parque', esta_incluido: true, valor_opcional_referencia: 0 }],
       chave_idempotencia: 'odyssey-atomic-excursion-test',
-    });
+    };
+    const retryExc = await client.criarExcursao(retryPayload);
     assertEqual(retryExc.excursao.id, exc.excursao.id, 'Chave idempotente reutiliza a mesma excursão');
     assertEqual(Boolean((retryExc as unknown as { idempotente?: boolean }).idempotente), true, 'Retentativa de criação é identificada como idempotente');
+    await expectErrorCode(
+      () => client.criarExcursao({ ...retryPayload, titulo: 'Payload diferente' }),
+      'IDEMPOTENCIA_CONFLITO',
+      'Reutilização da chave com dados diferentes é rejeitada'
+    );
     const embSaved = await client.salvarEmbarquesExcursao({
       id_excursao: exc.excursao.id,
       itens: [{ id_ponto_embarque: ponto.id, ordem_parada: 1, horario_previsto: '06:00' }],
