@@ -403,6 +403,119 @@ async function runTests(): Promise<void> {
     );
   });
 
+  await test('Criação de excursão idempotente e atômica com itens auxiliares', async () => {
+    const store = new InMemoryFirestoreStore({
+      uid: 'uid-master-exc-atomic',
+      email: 'odysseyturpp@gmail.com',
+      emailVerified: true,
+    });
+    const client = new OdysseyClient(store);
+    await client.getMe();
+
+    const veiculo = await client.salvarVeiculo({
+      nome_identificacao: 'Micro teste atomicidade',
+      tipo_transporte: 'MICRO_ONIBUS',
+      capacidade_legal_passageiros: 10,
+      qtd_assentos_fisicos_passageiros: 12,
+    });
+    const ponto = await client.salvarPontoEmbarque({
+      nome_ponto: 'Ponto teste atomicidade',
+      cidade: 'Presidente Prudente',
+      uf: 'SP',
+    });
+
+    const payload = {
+      chave_idempotencia: 'teste-excursao-atomicidade-20261210',
+      titulo: 'Excursão de teste atômica',
+      destino: 'Foz do Iguaçu',
+      uf_destino: 'PR',
+      data_saida: '2027-02-10',
+      data_retorno: '2027-02-12',
+      id_veiculo: veiculo.id,
+      capacidade_legal_passageiros: 10,
+      qtd_base_planejada: 8,
+      preco_venda_padrao: 750,
+      status: 'ABERTA' as const,
+      embarques: [{
+        id_ponto_embarque: ponto.id,
+        ordem_parada: 1,
+        horario_embarque: '06:00',
+      }],
+      roteiro: [{
+        dia_numero: 1,
+        titulo_atividade: 'Chegada e passeio',
+        tipo_bloco: 'PASSEIO',
+      }],
+      servicos: [{
+        categoria_servico: 'PASSEIO',
+        nome_item: 'Ingresso incluso',
+        esta_incluido: true,
+        valor_opcional_referencia: 0,
+      }],
+    };
+
+    const [first, concurrent] = await Promise.all([
+      client.criarExcursao(payload),
+      client.criarExcursao(payload),
+    ]);
+    assertEqual(first.excursao.id, concurrent.excursao.id, 'Chamadas concorrentes com a mesma chave retornam o mesmo ID');
+    assertEqual(
+      (await store.listDocs('excursoes', {
+        filters: [{ field: 'chave_idempotencia', op: '==', value: payload.chave_idempotencia }],
+      })).length,
+      1,
+      'Uma única excursão persiste para a mesma chave'
+    );
+    assertEqual(
+      (await store.listDocs('assentos', {
+        filters: [{ field: 'id_excursao', op: '==', value: first.excursao.id }],
+      })).length,
+      12,
+      'Quantidade de assentos segue a capacidade física do veículo'
+    );
+    assertEqual(
+      (await store.listDocs('embarques', {
+        filters: [{ field: 'id_excursao', op: '==', value: first.excursao.id }],
+      })).length,
+      1,
+      'Embarque é gravado junto da criação'
+    );
+    assertEqual(
+      (await store.listDocs('excursao_roteiro', {
+        filters: [{ field: 'id_excursao', op: '==', value: first.excursao.id }],
+      })).length,
+      1,
+      'Roteiro é gravado junto da criação'
+    );
+    assertEqual(
+      (await store.listDocs('excursao_servicos', {
+        filters: [{ field: 'id_excursao', op: '==', value: first.excursao.id }],
+      })).length,
+      1,
+      'Serviço é gravado junto da criação'
+    );
+    assertEqual(
+      (await store.listDocs('auditoria', {
+        filters: [{ field: 'id_entidade', op: '==', value: first.excursao.id }],
+      })).length,
+      1,
+      'Auditoria é criada uma única vez'
+    );
+    const contador = await store.getDoc<{ proximo_numero: number }>('_meta_contadores', 'excursoes');
+    assertEqual(contador?.proximo_numero, 2, 'Reenvio concorrente não consome código sequencial adicional');
+
+    await expectErrorCode(
+      () => client.criarExcursao({ ...payload, chave_idempotencia: 'data-invalida', data_saida: '2027-02-31' }),
+      'VALIDACAO_DATA',
+      'Data inválida rejeitada antes de qualquer gravação'
+    );
+    assertEqual(
+      (await store.listDocs('excursoes')).length,
+      1,
+      'Payload inválido não deixa uma segunda excursão'
+    );
+  });
+
   await test('Conflito de veículo em excursões, geração de assentos e concorrência transacional de reserva', async () => {
     const store = new InMemoryFirestoreStore({
       uid: 'uid-master-1',
