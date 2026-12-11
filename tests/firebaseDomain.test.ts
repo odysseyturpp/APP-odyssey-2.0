@@ -629,6 +629,16 @@ async function runTests(): Promise<void> {
       true,
       'Idempotência de pagamento evita duplicidade'
     );
+    await expectErrorCode(
+      () => client.registrarPagamento({
+        id_reserva: winner.reserva.id,
+        chave_idempotencia: 'pg-idemp-1',
+        valor_recebido_bruto: 249,
+        forma_pagamento: 'PIX',
+      }),
+      'CHAVE_IDEMPOTENCIA_REUTILIZADA',
+      'Rejeita reutilizar chave de pagamento com valor diferente'
+    );
 
     // Tentativa de pagamento acima do saldo deve falhar
     await expectErrorCode(
@@ -666,6 +676,27 @@ async function runTests(): Promise<void> {
       valor_pago: 120,
       forma_pagamento: 'PIX',
     });
+    const pagamentoDespDup = await client.pagarDespesa({
+      id_despesa: String((desp.despesa as { id: string }).id),
+      chave_idempotencia: 'pdesp-1',
+      valor_pago: 120,
+      forma_pagamento: 'PIX',
+    });
+    assertEqual(
+      Boolean((pagamentoDespDup as { idempotente?: boolean }).idempotente),
+      true,
+      'Idempotência de pagamento de despesa evita duplicidade'
+    );
+    await expectErrorCode(
+      () => client.pagarDespesa({
+        id_despesa: String((desp.despesa as { id: string }).id),
+        chave_idempotencia: 'pdesp-1',
+        valor_pago: 119,
+        forma_pagamento: 'PIX',
+      }),
+      'CHAVE_IDEMPOTENCIA_REUTILIZADA',
+      'Rejeita reutilizar chave de despesa com valor diferente'
+    );
     await expectErrorCode(
       () => client.salvarDespesa({
         id: String((desp.despesa as { id: string }).id),
