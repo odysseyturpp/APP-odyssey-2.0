@@ -478,7 +478,7 @@ service cloud.firestore {
         isOptIntNonNeg(data, 'assentos_reservados_count') &&
         isOptIntNonNeg(data, 'qtd_minima_viabilidade') &&
         isOptIntNonNeg(data, 'qtd_base_planejada') &&
-        isOptMapList(data, 'cidades_roteiro', 20) &&
+        isOptMapList(data, 'cidades_roteiro', 25) &&
         data.preco_venda_padrao_centavos is int && data.preco_venda_padrao_centavos >= 0 &&
         isOptNumberNonNeg(data, 'sinal_minimo_percentual') &&
         isOptStr(data, 'data_limite_quitacao', 24) &&
