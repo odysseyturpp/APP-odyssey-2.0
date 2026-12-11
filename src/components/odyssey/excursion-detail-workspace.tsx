@@ -2025,6 +2025,18 @@ export function ExcursionDetailWorkspace({
                             </strong>
                           </div>
                         </div>
+                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 border-t border-white/10 pt-3 text-xs tabular-nums">
+                          <div><span className="block text-[11px] text-slate-400">Passageiros com assento</span><strong className="text-slate-100">{detailData.painel_financeiro.passageiros_ocupam_assento}</strong></div>
+                          <div><span className="block text-[11px] text-slate-400">Capacidade legal ocupada</span><strong className="text-slate-100">{detailData.painel_financeiro.passageiros_capacidade_legal}</strong></div>
+                          <div><span className="block text-[11px] text-slate-400">Pagantes</span><strong className="text-slate-100">{detailData.painel_financeiro.passageiros_pagantes}</strong></div>
+                          <div><span className="block text-[11px] text-slate-400">Cortesias / gratuitos</span><strong className="text-slate-100">{detailData.painel_financeiro.cortesias_e_gratuitos}</strong></div>
+                        </div>
+                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 border-t border-white/10 pt-3 text-xs tabular-nums">
+                          <div><span className="block text-[11px] text-slate-400">Custos previstos</span><strong className="text-slate-100">{formatCurrencyBrl(detailData.painel_financeiro.custos_etapa_previsto)}</strong></div>
+                          <div><span className="block text-[11px] text-slate-400">Custos contratados</span><strong className="text-amber-300">{formatCurrencyBrl(detailData.painel_financeiro.custos_etapa_contratado)}</strong></div>
+                          <div><span className="block text-[11px] text-slate-400">Custos incorridos</span><strong className="text-sky-300">{formatCurrencyBrl(detailData.painel_financeiro.custos_etapa_incorridos)}</strong></div>
+                          <div><span className="block text-[11px] text-slate-400">Custos pagos</span><strong className="text-emerald-300">{formatCurrencyBrl(detailData.painel_financeiro.despesas_pagas)}</strong></div>
+                        </div>
                       </div>
                     )}
 
