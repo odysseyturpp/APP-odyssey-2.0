@@ -1158,19 +1158,39 @@ export async function salvarDespesa(
     observacoes: cleanText(payload.observacoes, 1000),
   };
 
-  if (existing) {
-    await store.updateDoc('despesas', id, { ...docData, updatedAt: ts });
-  } else {
-    await store.setDoc('despesas', id, { ...docData, createdAt: ts, updatedAt: ts });
-  }
-
-  await appendAuditRecord(store, null, actor, {
-    acao: existing ? 'EDITAR_DESPESA' : 'CRIAR_DESPESA',
-    aba_entidade: 'DESPESAS',
-    id_entidade: id,
-    motivo: docData.descricao,
-    dados_antes: existing,
-    dados_depois: docData,
+  await store.runTransaction(async (tx) => {
+    const current = await tx.getDoc<DespesaDoc>('despesas', id);
+    if (existing && !current) {
+      throw new OdysseyServiceError('NAO_ENCONTRADO', 'A despesa foi removida durante a edição.');
+    }
+    if (!existing && current) {
+      throw new OdysseyServiceError('CONFLITO_CADASTRO', 'A despesa já foi criada por outra operação.');
+    }
+    const pagoAtual = Number(current?.valor_pago_centavos || 0);
+    if (current && valorCent < pagoAtual) {
+      throw new OdysseyServiceError(
+        'VALOR_INFERIOR_AO_PAGO',
+        'O valor da obrigação não pode ficar abaixo do total já pago. Registre primeiro o estorno ou ajuste financeiro correspondente.'
+      );
+    }
+    const nextDoc: DespesaDoc = {
+      ...docData,
+      valor_pago_centavos: pagoAtual,
+      status_pagamento: current?.status_pagamento || 'PENDENTE',
+    };
+    if (current) {
+      await tx.setDoc('despesas', id, { ...nextDoc, createdAt: current.createdAt || ts, updatedAt: ts });
+    } else {
+      await tx.setDoc('despesas', id, { ...nextDoc, createdAt: ts, updatedAt: ts });
+    }
+    await appendAuditRecord(store, tx, actor, {
+      acao: current ? 'EDITAR_DESPESA' : 'CRIAR_DESPESA',
+      aba_entidade: 'DESPESAS',
+      id_entidade: id,
+      motivo: nextDoc.descricao,
+      dados_antes: current,
+      dados_depois: nextDoc,
+    });
   });
 
   return {
