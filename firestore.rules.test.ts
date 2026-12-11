@@ -73,7 +73,7 @@ const dirtyDozenPayloads: DirtyDozenCase[] = [
     payload: { perfil: 'INVALID_ROLE', permissoes_extras: ['*'] },
     expectedOutcome: 'PERMISSION_DENIED',
     assertRuleProtection: (rules) => {
-      assert.match(rules, /match \/usuarios\/\{usuarioId\}[\s\S]*allow update:[\s\S]*isActiveMember\(\)[\s\S]*isValidUsuario\(incoming\(\)\)/);
+      assert.match(rules, /match \/usuarios\/\{usuarioId\}[\s\S]*allow update:[\s\S]*isMasterOwner\(\)[\s\S]*isValidUsuario\(incoming\(\)\)/);
     },
   },
   {
