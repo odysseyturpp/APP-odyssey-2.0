@@ -696,6 +696,39 @@ async function runTests(): Promise<void> {
     assertEqual(painel.custo_final_projetado, 770, 'Custo final projetado considera o realizado consolidado');
     assertEqual(painel.fluxo_caixa_efetivo, 80, 'Fluxo de caixa efetivo = 200 - 120');
 
+    const excMeta = await client.criarExcursao({
+      titulo: 'Teste base de viabilidade',
+      destino: 'Atibaia',
+      modalidade: 'BATE_VOLTA',
+      data_saida: '2027-01-15',
+      data_retorno: '2027-01-15',
+      id_veiculo: veic.id,
+      capacidade_legal_passageiros: 10,
+      qtd_base_planejada: 8,
+      qtd_minima_viabilidade: 4,
+      preco_venda_padrao: 100,
+      status: 'PLANEJAMENTO',
+    });
+    await client.salvarCustoExcursao({
+      id_excursao: excMeta.excursao.id,
+      categoria: 'Transporte',
+      grupo_categoria: 'TRANSPORTE',
+      descricao: 'Custo fixo teste meta',
+      tipo_custo: 'FIXO',
+      valor_unitario_previsto: 100,
+    });
+    await client.salvarCustoExcursao({
+      id_excursao: excMeta.excursao.id,
+      categoria: 'Ingresso',
+      grupo_categoria: 'OUTROS',
+      descricao: 'Custo variável teste meta',
+      tipo_custo: 'VARIAVEL_PASSAGEIRO',
+      valor_unitario_previsto: 10,
+    });
+    const painelMeta = await client.painelFinanceiroExcursao(excMeta.excursao.id);
+    assertEqual(painelMeta.orcamento_atualizado_meta, 140, 'Orçamento usa meta mínima (4), não base planejada (8)');
+    assertEqual(painelMeta.custo_variavel_unitario, 10, 'Custo variável unitário preservado no painel');
+
     const simulacaoValida = await client.criarSimulacaoOcupacao({
       id_excursao: exc1Id,
       nome_cenario: 'Teste de validação',
