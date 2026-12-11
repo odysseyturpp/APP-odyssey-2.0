@@ -363,7 +363,14 @@ async function runTests(): Promise<void> {
       qtd_base_planejada: 20,
       preco_venda_padrao: 1800,
       status: 'ABERTA',
+      embarques: [{ id_ponto_embarque: ponto.id, ordem_parada: 1, horario_embarque: '06:00' }],
+      roteiro: [{ dia_numero: 1, titulo_atividade: 'Chegada', descricao_detalhada: 'Roteiro inicial' }],
+      servicos: [{ categoria_servico: 'INGRESSO', nome_item: 'Ingresso do parque', esta_incluido: true, valor_opcional_referencia: 0 }],
     });
+    const atomicDetail = await client.detalharExcursao(exc.excursao.id);
+    assertEqual(atomicDetail.embarques.length, 1, 'Criação grava embarques na transação principal');
+    assertEqual(atomicDetail.roteiro.length, 1, 'Criação grava roteiro na transação principal');
+    assertEqual(atomicDetail.servicos.length, 1, 'Criação grava serviços na transação principal');
     const embSaved = await client.salvarEmbarquesExcursao({
       id_excursao: exc.excursao.id,
       itens: [{ id_ponto_embarque: ponto.id, ordem_parada: 1, horario_previsto: '06:00' }],
