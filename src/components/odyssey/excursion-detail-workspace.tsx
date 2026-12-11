@@ -844,7 +844,7 @@ export function ExcursionDetailWorkspace({
         tipo_custo: custoTipo,
         valor_unitario_previsto: val,
         fator_quantidade: fatorFinal,
-        valor_realizado: Number.isFinite(realizadoInformado) ? realizadoInformado : 0,
+        ...(custoValorRealizado.trim() ? { valor_realizado: realizadoInformado } : {}),
         etapa_custo: custoEtapa,
         ...(contratadoInformado !== undefined ? { valor_contratado: contratadoInformado } : {}),
       });

@@ -1661,6 +1661,17 @@ export async function salvarCustoExcursao(
     );
   }
   const grupo = cleanText(payload.grupo_categoria || 'OUTROS', 40).toUpperCase();
+  const gruposPermitidos = ['TRANSPORTE', 'MOTORISTA_EQUIPE', 'PERNOITE_ALIMENTACAO_EQUIPE', 'OUTROS'];
+  if (!gruposPermitidos.includes(grupo)) {
+    throw new OdysseyServiceError('CATEGORIA_CUSTO_INVALIDA', 'Grupo de custo inválido. Selecione uma categoria padronizada.');
+  }
+  const fornecedorId = cleanText(payload.id_fornecedor, 128);
+  if (fornecedorId) {
+    const fornecedor = await store.getDoc<Record<string, unknown>>('fornecedores', fornecedorId);
+    if (!fornecedor || fornecedor.ativo === false || fornecedor.status === 'INATIVO' || fornecedor.status === 'BLOQUEADO') {
+      throw new OdysseyServiceError('FORNECEDOR_CUSTO_INVALIDO', 'O fornecedor vinculado não existe ou está inativo.');
+    }
+  }
   const qtdPessoas =
     payload.qtd_pessoas !== undefined && payload.qtd_pessoas !== null
       ? Number(payload.qtd_pessoas)
@@ -1736,7 +1747,7 @@ export async function salvarCustoExcursao(
   const docData: CustoDoc = {
     id,
     id_excursao: exc.id,
-    id_fornecedor: cleanText(payload.id_fornecedor, 128),
+    id_fornecedor: fornecedorId,
     grupo_categoria: grupo,
     ...(payload.combustivel_incluso !== undefined
       ? { combustivel_incluso: Boolean(payload.combustivel_incluso) }
