@@ -195,6 +195,8 @@ export function ExcursionDetailWorkspace({
   const [custoValor, setCustoValor] = useState('');
   const [custoFator, setCustoFator] = useState('1');
   const [custoValorRealizado, setCustoValorRealizado] = useState('');
+  const [custoEtapa, setCustoEtapa] = useState<'PREVISTO' | 'CONTRATADO' | 'INCORRIDO'>('PREVISTO');
+  const [custoValorContratado, setCustoValorContratado] = useState('');
 
   // Calculadora de Viabilidade e Precificacao
   const [calcOcupacao, setCalcOcupacao] = useState('30');
@@ -751,6 +753,8 @@ export function ExcursionDetailWorkspace({
     setCustoValor('');
     setCustoFator('1');
     setCustoValorRealizado('');
+    setCustoEtapa('PREVISTO');
+    setCustoValorContratado('');
   };
 
   const handleAddCost = async (e: FormEvent) => {
@@ -768,6 +772,9 @@ export function ExcursionDetailWorkspace({
     const realizadoInformado = custoValorRealizado.trim()
       ? parsePtBrNumber(custoValorRealizado)
       : 0;
+    const contratadoInformado = custoValorContratado.trim()
+      ? parsePtBrNumber(custoValorContratado)
+      : undefined;
 
     if (
       custoGrupo === 'PERNOITE_ALIMENTACAO_EQUIPE' &&
@@ -784,6 +791,14 @@ export function ExcursionDetailWorkspace({
       (!Number.isFinite(fatorInformado) || fatorInformado <= 0)
     ) {
       setActionError('Informe um fator de quantidade válido, maior que zero.');
+      return;
+    }
+    if (custoEtapa === 'CONTRATADO' && (!Number.isFinite(contratadoInformado) || Number(contratadoInformado) < 0)) {
+      setActionError('Informe o valor contratado para avançar a etapa do custo.');
+      return;
+    }
+    if (contratadoInformado !== undefined && (!Number.isFinite(contratadoInformado) || contratadoInformado < 0)) {
+      setActionError('O valor contratado deve ser maior ou igual a zero.');
       return;
     }
     if (!Number.isFinite(realizadoInformado) || realizadoInformado < 0) {
@@ -829,7 +844,9 @@ export function ExcursionDetailWorkspace({
         tipo_custo: custoTipo,
         valor_unitario_previsto: val,
         fator_quantidade: fatorFinal,
-        valor_realizado: Number.isFinite(realizadoNum) ? realizadoNum : 0,
+        valor_realizado: Number.isFinite(realizadoInformado) ? realizadoInformado : 0,
+        etapa_custo: custoEtapa,
+        ...(contratadoInformado !== undefined ? { valor_contratado: contratadoInformado } : {}),
       });
       resetCustoForm();
       await onRefreshDetail(detailData.excursao.id);
@@ -2076,7 +2093,7 @@ export function ExcursionDetailWorkspace({
                                         {String(c.categoria || '')} ·{' '}
                                         {String(c.tipo_custo || '') === 'FIXO'
                                           ? 'Fixo'
-                                          : 'Variável/pax'}
+                                          : 'Variável/pax'} · {String(c.etapa_custo || 'PREVISTO')}
                                         {grpKey === 'PERNOITE_ALIMENTACAO_EQUIPE' &&
                                         c.qtd_pessoas &&
                                         c.qtd_noites
@@ -2123,6 +2140,12 @@ export function ExcursionDetailWorkspace({
                                               setCustoFator(String(c.fator_quantidade || 1));
                                               setCustoValorRealizado(
                                                 c.valor_realizado ? String(c.valor_realizado) : ''
+                                              );
+                                              setCustoEtapa(
+                                                c.etapa_custo === 'CONTRATADO' || c.etapa_custo === 'INCORRIDO' ? c.etapa_custo : 'PREVISTO'
+                                              );
+                                              setCustoValorContratado(
+                                                c.valor_contratado ? String(c.valor_contratado) : ''
                                               );
                                             }}
                                             aria-label="Editar custo"
@@ -2301,6 +2324,18 @@ export function ExcursionDetailWorkspace({
                                 placeholder="Qtd / Fator"
                                 className="min-h-9 rounded-lg border border-white/10 bg-black/25 px-2.5 text-xs text-slate-100 tabular-nums"
                               />
+                            )}
+                            <select
+                              value={custoEtapa}
+                              onChange={(e) => setCustoEtapa(e.target.value as 'PREVISTO' | 'CONTRATADO' | 'INCORRIDO')}
+                              className="min-h-9 rounded-lg border border-white/10 bg-black/25 px-2 text-xs text-slate-100"
+                            >
+                              <option value="PREVISTO">Previsto</option>
+                              <option value="CONTRATADO">Contratado</option>
+                              <option value="INCORRIDO">Incorrido</option>
+                            </select>
+                            {custoEtapa === 'CONTRATADO' && (
+                              <CurrencyInput allowEmpty value={custoValorContratado} onRawStringChange={setCustoValorContratado} placeholder="Valor contratado (R$)" className="min-h-9 rounded-lg border border-white/10 bg-black/25 px-2 text-xs text-slate-100" />
                             )}
                             <CurrencyInput
                               allowEmpty

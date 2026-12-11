@@ -180,6 +180,9 @@ interface CustoDoc {
   valor_unitario_previsto_centavos?: number;
   fator_quantidade?: number;
   valor_realizado_centavos?: number;
+  valor_contratado_centavos?: number;
+  etapa_custo?: 'PREVISTO' | 'CONTRATADO' | 'INCORRIDO';
+  data_contratacao?: string;
   data_contratacao_prevista?: string;
   data_vencimento_prevista?: string;
   observacoes?: string;
@@ -397,10 +400,24 @@ export async function buildPainelFinanceiroExcursaoData(
     valor_unitario_previsto_centavos: c.valor_unitario_previsto_centavos,
     combustivel_incluso: c.combustivel_incluso,
   }));
+  const activeReservationIds = new Set(reservas.filter((r) => !['CANCELADA', 'EXPIRADA', 'NO_SHOW'].includes(r.status_reserva)).map((r) => r.id));
+  const reservationPassengers = await store.listDocs<ReservaPassageiroDoc>('reserva_passageiros', {
+    filters: [{ field: 'id_excursao', op: '==', value: exc.id }], limitCount: 2000,
+  });
+  const activeReservationPassengers = reservationPassengers.filter((rp) => rp.status === 'ATIVO' && activeReservationIds.has(rp.id_reserva));
+  const hasPassengerBreakdown = activeReservationPassengers.length > 0;
+  const peopleGeneratingVariableCost = hasPassengerBreakdown ? activeReservationPassengers.filter((rp) => rp.gera_custo_variavel !== false).length : paxOcup;
+  const payingPassengers = hasPassengerBreakdown ? activeReservationPassengers.filter((rp) => rp.valor_individual_centavos === undefined || Number(rp.valor_individual_centavos) > 0).length : paxOcup;
+  const seatOccupants = hasPassengerBreakdown ? activeReservationPassengers.filter((rp) => rp.ocupa_assento !== false && rp.crianca_colo !== true).length : ocupacao.assentos_ocupados;
+  const legalPassengers = hasPassengerBreakdown ? activeReservationPassengers.filter((rp) => rp.conta_capacidade_legal !== false).length : ocupacao.passageiros_totais_ativos;
+  const courtesyPassengers = Math.max(0, paxOcup - payingPassengers);
   const economics = calculateExcursionEconomics({
     custos: economicsCosts,
     passageiros_base: basePlanejada,
     passageiros_cenario: paxOcup,
+    pessoas_custo_base: basePlanejada,
+    pessoas_custo_cenario: peopleGeneratingVariableCost,
+    pagantes_cenario: payingPassengers,
     capacidade: Math.max(1, Number(exc.capacidade_legal_passageiros || 1)),
     preco_passageiro_centavos: Number(exc.preco_venda_padrao_centavos || 0),
   });
@@ -410,6 +427,8 @@ export async function buildPainelFinanceiroExcursaoData(
   const orcOcupCent = economics.custo_total_cenario_centavos;
 
   const activeDespesas = despesas.filter((d) => d.status_pagamento !== 'CANCELADA');
+  const custosEtapaPrevistosCent = activeCustos.filter((c) => (c.etapa_custo || 'PREVISTO') === 'PREVISTO').reduce((s, c) => s + Number(c.valor_centavos || 0), 0);
+  const custosEtapaContratadosCent = activeCustos.filter((c) => c.etapa_custo === 'CONTRATADO').reduce((s, c) => s + Number(c.valor_contratado_centavos ?? c.valor_centavos ?? 0), 0);
   const despIncorridasCent = activeDespesas.reduce(
     (sum, d) => sum + Number(d.valor_real_centavos || 0),
     0
@@ -543,6 +562,14 @@ export async function buildPainelFinanceiroExcursaoData(
     valorLiqCaixaCent + valorALiquidarCent - despPagasCent - despPendCent;
 
   return {
+    passageiros_ocupam_assento: seatOccupants,
+    passageiros_capacidade_legal: legalPassengers,
+    passageiros_com_custo_variavel: peopleGeneratingVariableCost,
+    passageiros_pagantes: payingPassengers,
+    cortesias_e_gratuitos: courtesyPassengers,
+    custos_etapa_previsto: fromCentavos(custosEtapaPrevistosCent),
+    custos_etapa_contratado: fromCentavos(custosEtapaContratadosCent),
+    custos_etapa_incorridos: fromCentavos(custosRealizadosCent),
     custo_fixo_previsto: fromCentavos(custoFixoPrevCent),
     custo_variavel_unitario: fromCentavos(custoVarUnitCent),
     orcamento_atualizado_meta: fromCentavos(orcMetaCent),
@@ -1677,8 +1704,9 @@ export async function salvarCustoExcursao(
   if (!id) {
     throw new OdysseyServiceError('VALIDACAO_CUSTO', 'Identificador do custo inválido.');
   }
+  let existingCost: CustoDoc | null = null;
   if (payload.id) {
-    const existingCost = await store.getDoc<CustoDoc>('custos', id);
+    existingCost = await store.getDoc<CustoDoc>('custos', id);
     if (!existingCost || existingCost.id_excursao !== exc.id) {
       throw new OdysseyServiceError(
         'CUSTO_NAO_PERTENCE_EXCURSAO',
@@ -1686,6 +1714,16 @@ export async function salvarCustoExcursao(
       );
     }
   }
+  const stageOrder = { PREVISTO: 0, CONTRATADO: 1, INCORRIDO: 2 } as const;
+  const nextStage = payload.etapa_custo || existingCost?.etapa_custo || (realizadoCent > 0 ? 'INCORRIDO' : 'PREVISTO');
+  if (!(nextStage in stageOrder)) throw new OdysseyServiceError('ETAPA_CUSTO_INVALIDA', 'Etapa do custo inválida.');
+  if (existingCost?.etapa_custo && stageOrder[nextStage] < stageOrder[existingCost.etapa_custo]) {
+    throw new OdysseyServiceError('TRANSICAO_CUSTO_INVALIDA', 'A etapa do custo não pode retroceder. Faça um ajuste auditado.');
+  }
+  const contractedCent = payload.valor_contratado !== undefined ? toCentavos(payload.valor_contratado) : existingCost?.valor_contratado_centavos;
+  if (contractedCent !== undefined && (!Number.isSafeInteger(contractedCent) || contractedCent < 0)) throw new OdysseyServiceError('VALOR_CONTRATADO_INVALIDO', 'Valor contratado inválido.');
+  if (nextStage === 'CONTRATADO' && contractedCent === undefined) throw new OdysseyServiceError('VALOR_CONTRATADO_OBRIGATORIO', 'Informe o valor contratado ao avançar o custo.');
+  const realizedFinalCent = nextStage === 'INCORRIDO' && payload.valor_realizado == null ? (existingCost?.valor_realizado_centavos ?? contractedCent ?? totalCent) : realizadoCent;
   const docData: CustoDoc = {
     id,
     id_excursao: exc.id,
@@ -1704,7 +1742,10 @@ export async function salvarCustoExcursao(
     valor_centavos: totalCent,
     valor_unitario_previsto_centavos: unitCent,
     fator_quantidade: fator,
-    valor_realizado_centavos: realizadoCent,
+    valor_realizado_centavos: realizedFinalCent,
+    valor_contratado_centavos: contractedCent,
+    etapa_custo: nextStage,
+    data_contratacao: cleanText(payload.data_contratacao || existingCost?.data_contratacao, 24),
     data_contratacao_prevista: cleanText(payload.data_contratacao_prevista, 24),
     data_vencimento_prevista: cleanText(payload.data_vencimento_prevista, 24),
     observacoes: cleanText(payload.observacoes, 1000),
@@ -1727,7 +1768,9 @@ export async function salvarCustoExcursao(
       ...docData,
       valor_unitario_previsto: fromCentavos(unitCent),
       valor_total_previsto: fromCentavos(totalCent),
-      valor_realizado: fromCentavos(realizadoCent),
+      valor_realizado: fromCentavos(realizedFinalCent),
+      valor_contratado: contractedCent === undefined ? undefined : fromCentavos(contractedCent),
+      etapa_custo: nextStage,
     },
   };
 }
