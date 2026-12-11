@@ -1555,18 +1555,33 @@ export async function salvarCustoExcursao(
   const grupo = cleanText(payload.grupo_categoria || 'OUTROS', 40).toUpperCase();
   const qtdPessoas =
     payload.qtd_pessoas !== undefined && payload.qtd_pessoas !== null
-      ? Math.max(1, Math.trunc(Number(payload.qtd_pessoas)))
+      ? Number(payload.qtd_pessoas)
       : undefined;
   const qtdNoites =
     payload.qtd_noites !== undefined && payload.qtd_noites !== null
-      ? Math.max(1, Math.trunc(Number(payload.qtd_noites)))
+      ? Number(payload.qtd_noites)
       : undefined;
+  if (
+    (qtdPessoas !== undefined && (!Number.isSafeInteger(qtdPessoas) || qtdPessoas < 1)) ||
+    (qtdNoites !== undefined && (!Number.isSafeInteger(qtdNoites) || qtdNoites < 1))
+  ) {
+    throw new OdysseyServiceError(
+      'VALIDACAO_CUSTO',
+      'Quantidade de pessoas e noites deve ser um inteiro maior que zero.'
+    );
+  }
   const fator =
     grupo === 'PERNOITE_ALIMENTACAO_EQUIPE' &&
     qtdPessoas !== undefined &&
     qtdNoites !== undefined
       ? qtdPessoas * qtdNoites
-      : Math.max(0.01, Number(payload.fator_quantidade ?? 1));
+      : Number(payload.fator_quantidade ?? 1);
+  if (!Number.isFinite(fator) || fator <= 0 || !Number.isSafeInteger(Math.round(unitCent * fator))) {
+    throw new OdysseyServiceError(
+      'VALIDACAO_CUSTO',
+      'O fator de quantidade do custo deve ser positivo e gerar um total válido.'
+    );
+  }
   const totalCent = Math.round(unitCent * fator);
   const realizadoCent =
     payload.valor_realizado !== undefined && payload.valor_realizado !== null
