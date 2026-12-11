@@ -514,6 +514,26 @@ async function runTests(): Promise<void> {
       1,
       'Payload inválido não deixa uma segunda excursão'
     );
+    await expectErrorCode(
+      () => client.criarExcursao({ ...payload, chave_idempotencia: 'capacidade-invalida', capacidade_legal_passageiros: 11 }),
+      'VALIDACAO_CAPACIDADE',
+      'Capacidade acima do limite legal do veículo é rejeitada'
+    );
+    await expectErrorCode(
+      () => client.criarExcursao({ ...payload, chave_idempotencia: 'meta-invalida', qtd_base_planejada: 11 }),
+      'VALIDACAO_META',
+      'Meta acima da capacidade legal é rejeitada'
+    );
+    await expectErrorCode(
+      () => client.criarExcursao({ ...payload, chave_idempotencia: 'titulo-ausente', titulo: '   ' }),
+      'VALIDACAO_OBRIGATORIA',
+      'Título ausente é rejeitado antes de gravar'
+    );
+    assertEqual(
+      (await store.listDocs('excursoes')).length,
+      1,
+      'Validações de capacidade, meta e campos obrigatórios não deixam registros parciais'
+    );
   });
 
   await test('Conflito de veículo em excursões, geração de assentos e concorrência transacional de reserva', async () => {
