@@ -854,13 +854,35 @@ async function runTests(): Promise<void> {
 
     // Estorno parcial de R$ 50,00
     const pagId = String((pag1.pagamento as { id: string }).id);
-    await client.estornarPagamento({
+    const estornoPayload = {
       id_pagamento: pagId,
       chave_idempotencia: 'est-1',
       valor_estorno: 50,
       motivo_estorno: 'Ajuste promocional',
       forma_devolucao: 'PIX',
-    });
+    };
+    await client.estornarPagamento(estornoPayload);
+    const estornoDuplicado = await client.estornarPagamento(estornoPayload);
+    assertEqual(
+      Boolean((estornoDuplicado as { idempotente?: boolean }).idempotente),
+      true,
+      'Repetição do mesmo estorno não duplica devolução'
+    );
+    await expectErrorCode(
+      () => client.estornarPagamento({ ...estornoPayload, valor_estorno: 51 }),
+      'CHAVE_IDEMPOTENCIA_REUTILIZADA',
+      'Reutilização da chave de estorno com valor diferente é rejeitada'
+    );
+    await expectErrorCode(
+      () => client.estornarPagamento({
+        id_pagamento: pagId,
+        chave_idempotencia: 'est-excesso-1',
+        valor_estorno: 201,
+        motivo_estorno: 'Tentativa acima do saldo estornável',
+      }),
+      'ESTORNO_EXCEDE_PAGAMENTO',
+      'Estorno acumulado não pode exceder o pagamento'
+    );
 
     const desp = await client.salvarDespesa({
       id_excursao: exc1Id,
