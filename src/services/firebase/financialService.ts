@@ -999,8 +999,7 @@ export async function estornarPagamento(
     }),
   ]);
 
-  let duplicateEstorno: EstornoDoc | null = null;
-  await store.runTransaction(async (tx) => {
+  const transactionResult = await store.runTransaction(async (tx) => {
     const existingEstorno = chaveIdempotencia
       ? await tx.getDoc<EstornoDoc>('estornos_pagamentos', estornoId)
       : null;
@@ -1011,8 +1010,7 @@ export async function estornarPagamento(
           'A chave de idempotência já foi utilizada com dados diferentes.'
         );
       }
-      duplicateEstorno = existingEstorno;
-      return;
+      return { duplicate: existingEstorno as EstornoDoc | null };
     }
     const pg = await tx.getDoc<PagamentoDoc>('pagamentos', payload.id_pagamento);
     if (!pg) {
@@ -1150,10 +1148,11 @@ export async function estornarPagamento(
       motivo,
       dados_depois: { id_pagamento: pg.id, valor_estornado_centavos: valorEstornoCent },
     });
+    return { duplicate: null as EstornoDoc | null };
   });
 
-  if (duplicateEstorno) {
-    return { idempotente: true, estorno: duplicateEstorno };
+  if (transactionResult.duplicate) {
+    return { idempotente: true, estorno: transactionResult.duplicate };
   }
   return { estorno: await store.getDoc('estornos_pagamentos', estornoId) };
 }
