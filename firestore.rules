@@ -820,7 +820,8 @@ service cloud.firestore {
           'qtd_pessoas', 'qtd_noites', 'categoria', 'subtipo_aplicacao',
           'tipo_custo', 'unidade_medida', 'descricao', 'valor_centavos',
           'valor_unitario_previsto_centavos', 'fator_quantidade', 'valor_realizado_centavos',
-          'data_contratacao_prevista', 'data_vencimento_prevista', 'observacoes', 'status', 'updatedAt'
+          'data_contratacao', 'data_contratacao_prevista', 'data_vencimento_prevista',
+          'valor_contratado_centavos', 'etapa_custo', 'observacoes', 'status', 'updatedAt'
         ]) &&
         isValidId(data.id) &&
         isValidId(data.id_excursao) &&
@@ -838,6 +839,10 @@ service cloud.firestore {
         isOptIntNonNeg(data, 'valor_unitario_previsto_centavos') &&
         isOptNumberNonNeg(data, 'fator_quantidade') &&
         isOptIntNonNeg(data, 'valor_realizado_centavos') &&
+        isOptIntNonNeg(data, 'valor_contratado_centavos') &&
+        isOptStr(data, 'etapa_custo', 20) &&
+        (!('etapa_custo' in data) || data.etapa_custo in ['PREVISTO', 'CONTRATADO', 'INCORRIDO']) &&
+        isOptStr(data, 'data_contratacao', 24) &&
         isOptStr(data, 'data_contratacao_prevista', 24) &&
         isOptStr(data, 'data_vencimento_prevista', 24) &&
         isOptStr(data, 'observacoes', 1000) &&
