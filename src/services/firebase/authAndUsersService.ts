@@ -929,7 +929,19 @@ export async function logout(
 }
 
 function assertAdminOrMaster(_user: AuthUsuario): void {
-  // O portal possui um único nível de acesso para todos os membros ativos.
+  // Todos os sócios autorizados possuem acesso integral ao portal.
+}
+
+function assertMasterOwner(user: AuthUsuario): void {
+  // docToAuthUsuario normaliza o perfil de sessão para ADMINISTRADOR;
+  // a identidade proprietária é confirmada pelo e-mail e, no Firestore,
+  // pelo UID protegido em sistema_bootstrap/master_lock.
+  if (normalizeEmail(user.email || '') !== MASTER_OWNER_EMAIL) {
+    throw new OdysseyServiceError(
+      'ACESSO_RESTRITO',
+      'Somente a conta proprietária pode cadastrar, editar ou remover sócios autorizados.'
+    );
+  }
 }
 
 export async function listarUsuarios(
@@ -950,7 +962,7 @@ export async function salvarUsuario(
   payload: SalvarUsuarioPayload
 ): Promise<UsuarioSistema> {
   const { user, actor } = await requireAuthenticatedActor(store);
-  assertAdminOrMaster(user);
+  assertMasterOwner(user);
 
   const emailErr = validateAuthorizedEmail(payload.email);
   if (emailErr) {
@@ -999,7 +1011,10 @@ export async function salvarUsuario(
 
   const customJson = '{}';
   const effectivePerms: PermissaoSistema[] = ['*'];
-  const perfilUnico: PerfilUsuario = 'ADMINISTRADOR';
+  // O banco distingue apenas proprietário e sócio. A UI pode exibir o
+  // rótulo de acesso integral, mas perfis operacionais antigos não são autorizados.
+  const perfilUnico: PerfilUsuario =
+    email === MASTER_OWNER_EMAIL ? 'PROPRIETARIO_MASTER' : 'SOCIO';
   const ativo = payload.status ? payload.status === 'ATIVO' : target?.ativo ?? true;
   const id = target?.id || generateId('usr');
   const ts = store.serverTimestampValue();
@@ -1073,7 +1088,7 @@ export async function revogarSessoesUsuario(
   payload: RevogarSessoesUsuarioPayload
 ): Promise<RevogarSessoesUsuarioResponse> {
   const { user, actor } = await requireAuthenticatedActor(store);
-  assertAdminOrMaster(user);
+  assertMasterOwner(user);
 
   const target = await store.getDoc<UsuarioFirestoreDoc>(
     'usuarios',

@@ -195,6 +195,8 @@ export function ExcursionDetailWorkspace({
   const [custoValor, setCustoValor] = useState('');
   const [custoFator, setCustoFator] = useState('1');
   const [custoValorRealizado, setCustoValorRealizado] = useState('');
+  const [custoEtapa, setCustoEtapa] = useState<'PREVISTO' | 'CONTRATADO' | 'INCORRIDO'>('PREVISTO');
+  const [custoValorContratado, setCustoValorContratado] = useState('');
 
   // Calculadora de Viabilidade e Precificacao
   const [calcOcupacao, setCalcOcupacao] = useState('30');
@@ -751,6 +753,8 @@ export function ExcursionDetailWorkspace({
     setCustoValor('');
     setCustoFator('1');
     setCustoValorRealizado('');
+    setCustoEtapa('PREVISTO');
+    setCustoValorContratado('');
   };
 
   const handleAddCost = async (e: FormEvent) => {
@@ -759,6 +763,46 @@ export function ExcursionDetailWorkspace({
     const val = parsePtBrNumber(custoValor);
     if (!custoDescricao.trim() || !Number.isFinite(val) || val < 0) {
       setActionError('Informe descrição e valor unitário previsto válido.');
+      return;
+    }
+
+    const pessoasInformadas = Number(custoPessoas);
+    const noitesInformadas = Number(custoNoites);
+    const fatorInformado = Number(custoFator);
+    const realizadoInformado = custoValorRealizado.trim()
+      ? parsePtBrNumber(custoValorRealizado)
+      : 0;
+    const contratadoInformado = custoValorContratado.trim()
+      ? parsePtBrNumber(custoValorContratado)
+      : undefined;
+
+    if (
+      custoGrupo === 'PERNOITE_ALIMENTACAO_EQUIPE' &&
+      (!Number.isSafeInteger(pessoasInformadas) ||
+        pessoasInformadas < 1 ||
+        !Number.isSafeInteger(noitesInformadas) ||
+        noitesInformadas < 1)
+    ) {
+      setActionError('Quantidade de pessoas e noites deve ser informada em números inteiros maiores que zero.');
+      return;
+    }
+    if (
+      custoGrupo !== 'PERNOITE_ALIMENTACAO_EQUIPE' &&
+      (!Number.isFinite(fatorInformado) || fatorInformado <= 0)
+    ) {
+      setActionError('Informe um fator de quantidade válido, maior que zero.');
+      return;
+    }
+    if (custoEtapa === 'CONTRATADO' && (!Number.isFinite(contratadoInformado) || Number(contratadoInformado) < 0)) {
+      setActionError('Informe o valor contratado para avançar a etapa do custo.');
+      return;
+    }
+    if (contratadoInformado !== undefined && (!Number.isFinite(contratadoInformado) || contratadoInformado < 0)) {
+      setActionError('O valor contratado deve ser maior ou igual a zero.');
+      return;
+    }
+    if (!Number.isFinite(realizadoInformado) || realizadoInformado < 0) {
+      setActionError('O valor realizado deve ser maior ou igual a zero.');
       return;
     }
     if (
@@ -773,15 +817,13 @@ export function ExcursionDetailWorkspace({
       return;
     }
 
-    const pessoasNum = Math.max(1, Math.round(Number(custoPessoas || 1)));
-    const noitesNum = Math.max(1, Math.round(Number(custoNoites || 1)));
+    const pessoasNum = pessoasInformadas;
+    const noitesNum = noitesInformadas;
     const fatorFinal =
       custoGrupo === 'PERNOITE_ALIMENTACAO_EQUIPE'
         ? pessoasNum * noitesNum
-        : Math.max(1, Number(custoFator || 1));
-    const realizadoNum = custoValorRealizado.trim()
-      ? Math.max(0, parsePtBrNumber(custoValorRealizado))
-      : 0;
+        : fatorInformado;
+    const realizadoNum = realizadoInformado;
 
     setBusyAction('add-cost');
     setActionError(null);
@@ -802,7 +844,9 @@ export function ExcursionDetailWorkspace({
         tipo_custo: custoTipo,
         valor_unitario_previsto: val,
         fator_quantidade: fatorFinal,
-        valor_realizado: Number.isFinite(realizadoNum) ? realizadoNum : 0,
+        ...(custoValorRealizado.trim() ? { valor_realizado: realizadoInformado } : {}),
+        etapa_custo: custoEtapa,
+        ...(contratadoInformado !== undefined ? { valor_contratado: contratadoInformado } : {}),
       });
       resetCustoForm();
       await onRefreshDetail(detailData.excursao.id);
@@ -873,9 +917,18 @@ export function ExcursionDetailWorkspace({
 
   const handleSaveCalculatorScenario = async () => {
     if (!detailData || !canSimulacoes) return;
-    const pax = Math.max(0, Math.round(Number(calcOcupacao || 0)));
+    const pax = Number(calcOcupacao);
+    const capacidade = Number(detailData.excursao.capacidade_legal_passageiros || 0);
+    if (!Number.isSafeInteger(pax) || pax < 1 || pax > capacidade) {
+      setActionError(`A ocupação da calculadora deve ser um número inteiro entre 1 e ${capacidade} passageiros.`);
+      return;
+    }
+    if (calcResult.erroCalculo) {
+      setActionError(calcResult.erroCalculo);
+      return;
+    }
     const precoUsado =
-      !calcResult.erroCalculo && calcResult.precoSugeridoCent > 0
+      calcResult.precoSugeridoCent > 0
         ? fromCentavos(calcResult.precoSugeridoCent)
         : Number(detailData.excursao.preco_venda_padrao || 0);
     const nomeCenario = `Viabilidade ${pax} pax (${calcModo === 'MARGEM' ? 'Margem' : 'Markup'} ${calcTaxa}%)`;
@@ -905,8 +958,14 @@ export function ExcursionDetailWorkspace({
     if (!detailData || !canSimulacoes) return;
     const qtd = Number(simOcupacao);
     const preco = parsePtBrNumber(simPreco);
-    if (!simNome.trim() || !Number.isFinite(qtd) || !Number.isFinite(preco)) {
-      setActionError('Preencha nome do cenário, ocupação e preço.');
+    if (
+      !simNome.trim() ||
+      !Number.isSafeInteger(qtd) ||
+      qtd < 0 ||
+      !Number.isFinite(preco) ||
+      preco < 0
+    ) {
+      setActionError('Informe um nome, uma ocupação em número inteiro não negativo e um preço maior ou igual a zero.');
       return;
     }
     setBusyAction('add-sim');
@@ -915,8 +974,8 @@ export function ExcursionDetailWorkspace({
       await client.criarSimulacaoOcupacao({
         id_excursao: detailData.excursao.id,
         nome_cenario: simNome.trim(),
-        ocupacao_simulada_qtd: Math.max(0, Math.round(qtd)),
-        preco_simulado_passageiro: Math.max(0, preco),
+        ocupacao_simulada_qtd: qtd,
+        preco_simulado_passageiro: preco,
       });
       setSimNome('');
       await onRefreshDetail(detailData.excursao.id);
@@ -1966,6 +2025,18 @@ export function ExcursionDetailWorkspace({
                             </strong>
                           </div>
                         </div>
+                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 border-t border-white/10 pt-3 text-xs tabular-nums">
+                          <div><span className="block text-[11px] text-slate-400">Passageiros com assento</span><strong className="text-slate-100">{detailData.painel_financeiro.passageiros_ocupam_assento}</strong></div>
+                          <div><span className="block text-[11px] text-slate-400">Capacidade legal ocupada</span><strong className="text-slate-100">{detailData.painel_financeiro.passageiros_capacidade_legal}</strong></div>
+                          <div><span className="block text-[11px] text-slate-400">Pagantes</span><strong className="text-slate-100">{detailData.painel_financeiro.passageiros_pagantes}</strong></div>
+                          <div><span className="block text-[11px] text-slate-400">Cortesias / gratuitos</span><strong className="text-slate-100">{detailData.painel_financeiro.cortesias_e_gratuitos}</strong></div>
+                        </div>
+                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 border-t border-white/10 pt-3 text-xs tabular-nums">
+                          <div><span className="block text-[11px] text-slate-400">Custos previstos</span><strong className="text-slate-100">{formatCurrencyBrl(detailData.painel_financeiro.custos_etapa_previsto)}</strong></div>
+                          <div><span className="block text-[11px] text-slate-400">Custos contratados</span><strong className="text-amber-300">{formatCurrencyBrl(detailData.painel_financeiro.custos_etapa_contratado)}</strong></div>
+                          <div><span className="block text-[11px] text-slate-400">Custos incorridos</span><strong className="text-sky-300">{formatCurrencyBrl(detailData.painel_financeiro.custos_etapa_incorridos)}</strong></div>
+                          <div><span className="block text-[11px] text-slate-400">Custos pagos</span><strong className="text-emerald-300">{formatCurrencyBrl(detailData.painel_financeiro.despesas_pagas)}</strong></div>
+                        </div>
                       </div>
                     )}
 
@@ -2034,7 +2105,7 @@ export function ExcursionDetailWorkspace({
                                         {String(c.categoria || '')} ·{' '}
                                         {String(c.tipo_custo || '') === 'FIXO'
                                           ? 'Fixo'
-                                          : 'Variável/pax'}
+                                          : 'Variável/pax'} · {String(c.etapa_custo || 'PREVISTO')}
                                         {grpKey === 'PERNOITE_ALIMENTACAO_EQUIPE' &&
                                         c.qtd_pessoas &&
                                         c.qtd_noites
@@ -2081,6 +2152,12 @@ export function ExcursionDetailWorkspace({
                                               setCustoFator(String(c.fator_quantidade || 1));
                                               setCustoValorRealizado(
                                                 c.valor_realizado ? String(c.valor_realizado) : ''
+                                              );
+                                              setCustoEtapa(
+                                                c.etapa_custo === 'CONTRATADO' || c.etapa_custo === 'INCORRIDO' ? c.etapa_custo : 'PREVISTO'
+                                              );
+                                              setCustoValorContratado(
+                                                c.valor_contratado ? String(c.valor_contratado) : ''
                                               );
                                             }}
                                             aria-label="Editar custo"
@@ -2198,6 +2275,7 @@ export function ExcursionDetailWorkspace({
                                 <input
                                   type="number"
                                   min={1}
+                                  step={1}
                                   value={custoPessoas}
                                   onChange={(e) => setCustoPessoas(e.target.value)}
                                   className="w-full min-h-8 rounded border border-white/10 bg-black/30 px-2 text-xs text-slate-100 tabular-nums"
@@ -2208,6 +2286,7 @@ export function ExcursionDetailWorkspace({
                                 <input
                                   type="number"
                                   min={1}
+                                  step={1}
                                   value={custoNoites}
                                   onChange={(e) => setCustoNoites(e.target.value)}
                                   className="w-full min-h-8 rounded border border-white/10 bg-black/30 px-2 text-xs text-slate-100 tabular-nums"
@@ -2250,12 +2329,25 @@ export function ExcursionDetailWorkspace({
                             {custoGrupo !== 'PERNOITE_ALIMENTACAO_EQUIPE' && (
                               <input
                                 type="number"
-                                min={1}
+                                min={0.000001}
+                                step="any"
                                 value={custoFator}
                                 onChange={(e) => setCustoFator(e.target.value)}
                                 placeholder="Qtd / Fator"
                                 className="min-h-9 rounded-lg border border-white/10 bg-black/25 px-2.5 text-xs text-slate-100 tabular-nums"
                               />
+                            )}
+                            <select
+                              value={custoEtapa}
+                              onChange={(e) => setCustoEtapa(e.target.value as 'PREVISTO' | 'CONTRATADO' | 'INCORRIDO')}
+                              className="min-h-9 rounded-lg border border-white/10 bg-black/25 px-2 text-xs text-slate-100"
+                            >
+                              <option value="PREVISTO">Previsto</option>
+                              <option value="CONTRATADO">Contratado</option>
+                              <option value="INCORRIDO">Incorrido</option>
+                            </select>
+                            {custoEtapa === 'CONTRATADO' && (
+                              <CurrencyInput allowEmpty value={custoValorContratado} onRawStringChange={setCustoValorContratado} placeholder="Valor contratado (R$)" className="min-h-9 rounded-lg border border-white/10 bg-black/25 px-2 text-xs text-slate-100" />
                             )}
                             <CurrencyInput
                               allowEmpty

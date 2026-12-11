@@ -45,6 +45,9 @@ jobs:
       - name: Testes de dominio Firebase
         run: bunx tsx tests/firebaseDomain.test.ts
 
+      - name: Testes do motor economico de excursao
+        run: bunx tsx tests/excursionEconomics.test.ts
+
       - name: Testes de interface e cliente
         run: bunx tsx tests/firebaseUiAndClient.test.ts
 

@@ -55,6 +55,8 @@ interface WizardTravelerRow {
   documentoNumero: string;
   categoriaTarifa: string;
   ocupaAssento: boolean;
+  contaCapacidadeLegal: boolean;
+  geraCustoVariavel: boolean;
   idAssento: string;
   idEmbarque: string;
   valorIndividual: number;
@@ -299,6 +301,8 @@ export function SalesReservationsModule({
         documentoNumero: cli.cpf_numero || '',
         categoriaTarifa: 'ADULTO',
         ocupaAssento: true,
+        contaCapacidadeLegal: true,
+        geraCustoVariavel: true,
         idAssento: firstFreeSeat,
         idEmbarque: defaultEmb,
         valorIndividual: resExcursionDetail?.excursao.preco_venda_padrao || 0,
@@ -323,6 +327,8 @@ export function SalesReservationsModule({
         id_embarque: string;
         categoria_tarifa: string;
         ocupa_assento: boolean;
+        conta_capacidade_legal: boolean;
+        gera_custo_variavel: boolean;
         valor_individual: number;
       }> = [];
 
@@ -342,6 +348,8 @@ export function SalesReservationsModule({
           id_embarque: row.idEmbarque,
           categoria_tarifa: row.categoriaTarifa,
           ocupa_assento: row.ocupaAssento,
+          conta_capacidade_legal: row.contaCapacidadeLegal,
+          gera_custo_variavel: row.geraCustoVariavel,
           valor_individual: Number(row.valorIndividual || 0),
         });
       }
@@ -1386,6 +1394,7 @@ export function SalesReservationsModule({
                                     ...it,
                                     categoriaTarifa: cat,
                                     ocupaAssento: ocupa,
+                                    geraCustoVariavel: cat !== 'CRIANCA_COLO',
                                     valorIndividual:
                                       cat === 'CRIANCA_COLO' || cat === 'CORTESIA'
                                         ? 0
@@ -1461,6 +1470,16 @@ export function SalesReservationsModule({
                           )
                         }
                       />
+                    </label>
+                  </div>
+                  <div className="flex flex-wrap gap-x-4 gap-y-2 pt-1">
+                    <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-300">
+                      <input type="checkbox" checked={row.contaCapacidadeLegal} onChange={(e) => setResTravelers((prev) => prev.map((it, i) => i === idx ? { ...it, contaCapacidadeLegal: e.target.checked } : it))} />
+                      Conta na capacidade legal
+                    </label>
+                    <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-300">
+                      <input type="checkbox" checked={row.geraCustoVariavel} onChange={(e) => setResTravelers((prev) => prev.map((it, i) => i === idx ? { ...it, geraCustoVariavel: e.target.checked } : it))} />
+                      Gera custo variável
                     </label>
                   </div>
                 </div>

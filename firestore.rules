@@ -111,7 +111,15 @@ service cloud.firestore {
           currentUserDoc().ativo == true ||
           (!('ativo' in currentUserDoc()) && ('status' in currentUserDoc()) && currentUserDoc().status == 'ATIVO')
         ) &&
-        currentUserDoc().email.lower() == authEmailLower()
+        currentUserDoc().email.lower() == authEmailLower() &&
+        (
+          currentUserDoc().perfil in ['PROPRIETARIO_MASTER', 'SOCIO'] ||
+          (
+            authEmailLower() == 'odysseyturpp@gmail.com' &&
+            masterLockExists() &&
+            masterLockData().master_uid == request.auth.uid
+          )
+        )
       );
     }
 
@@ -130,7 +138,6 @@ service cloud.firestore {
 
     function isMasterOwner() {
       return isActiveMember() &&
-        currentPerfil() == 'PROPRIETARIO_MASTER' &&
         authEmailLower() == 'odysseyturpp@gmail.com' &&
         (
           !masterLockExists() ||
@@ -391,7 +398,7 @@ service cloud.firestore {
           'capacidade_legal_passageiros', 'qtd_assentos_fisicos_passageiros',
           'qtd_assentos_tripulacao_cabine', 'qtd_andares', 'layout_mapa_json', 'possui_ar_condicionado',
           'possui_sanitario', 'possui_wifi', 'placa', 'observacoes', 'status',
-          'createdAt', 'updatedAt'
+          'createdAt', 'updatedAt', 'excursao_alocacoes', 'revision_alocacao'
         ]) &&
         isValidId(data.id) &&
         isOptStr(data, 'id_fornecedor', 128) &&
@@ -409,6 +416,8 @@ service cloud.firestore {
         isOptStr(data, 'placa', 20) &&
         isOptStr(data, 'observacoes', 1000) &&
         data.status in ['ATIVO', 'MANUTENCAO', 'EM_MANUTENCAO', 'INATIVO'] &&
+        (!('excursao_alocacoes' in data) || (data.excursao_alocacoes is list && data.excursao_alocacoes.size() <= 200)) &&
+        isOptIntNonNeg(data, 'revision_alocacao') &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -440,7 +449,7 @@ service cloud.firestore {
           'cidades_roteiro',
           'preco_venda_padrao_centavos', 'sinal_minimo_percentual', 'data_limite_quitacao',
           'local_embarque_principal', 'descricao_comercial', 'regras_cancelamento',
-          'chave_idempotencia', 'status', 'createdAt', 'updatedAt'
+          'chave_idempotencia', 'fingerprint_idempotencia', 'status', 'createdAt', 'updatedAt'
         ]) &&
         isValidId(data.id) &&
         isNonEmptyStr(data.codigo_excursao, 40) &&
@@ -469,7 +478,7 @@ service cloud.firestore {
         isOptIntNonNeg(data, 'assentos_reservados_count') &&
         isOptIntNonNeg(data, 'qtd_minima_viabilidade') &&
         isOptIntNonNeg(data, 'qtd_base_planejada') &&
-        isOptMapList(data, 'cidades_roteiro', 20) &&
+        isOptMapList(data, 'cidades_roteiro', 25) &&
         data.preco_venda_padrao_centavos is int && data.preco_venda_padrao_centavos >= 0 &&
         isOptNumberNonNeg(data, 'sinal_minimo_percentual') &&
         isOptStr(data, 'data_limite_quitacao', 24) &&
@@ -477,6 +486,7 @@ service cloud.firestore {
         isOptStr(data, 'descricao_comercial', 2000) &&
         isOptStr(data, 'regras_cancelamento', 2000) &&
         isOptStr(data, 'chave_idempotencia', 160) &&
+        isOptStr(data, 'fingerprint_idempotencia', 64) &&
         data.status in ['PLANEJADA', 'PLANEJAMENTO', 'ABERTA', 'LOTADA', 'CONFIRMADA', 'EM_ANDAMENTO', 'CONCLUIDA', 'CANCELADA'] &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
@@ -511,7 +521,7 @@ service cloud.firestore {
           'valor_total_centavos', 'desconto_centavos', 'motivo_desconto', 'valor_liquido_centavos',
           'valor_sinal_previsto_centavos', 'valor_pago_centavos', 'saldo_pendente_centavos',
           'canal_venda', 'forma_pagamento_prevista', 'condicao_comercial',
-          'regra_cancelamento_aplicada', 'valor_multa_retida_centavos',
+          'regra_cancelamento_aplicada', 'valor_multa_retida_centavos', 'valor_devolucao_pendente_centavos',
           'status_reserva', 'status_financeiro', 'expira_em', 'data_reserva',
           'motivo_cancelamento', 'observacoes', 'chave_idempotencia', 'createdAt', 'updatedAt'
         ]) &&
@@ -532,8 +542,9 @@ service cloud.firestore {
         isOptStr(data, 'condicao_comercial', 300) &&
         isOptStr(data, 'regra_cancelamento_aplicada', 80) &&
         isOptIntNonNeg(data, 'valor_multa_retida_centavos') &&
+        isOptIntNonNeg(data, 'valor_devolucao_pendente_centavos') &&
         data.status_reserva in ['PRE_RESERVADA', 'PRE_RESERVA', 'AGUARDANDO_SINAL', 'CONFIRMADA', 'CONCLUIDA', 'NO_SHOW', 'CANCELADA', 'EXPIRADA'] &&
-        data.status_financeiro in ['PENDENTE', 'PARCIAL', 'QUITADA', 'ESTORNADA'] &&
+        data.status_financeiro in ['PENDENTE', 'PARCIAL', 'QUITADA', 'ESTORNADA', 'DEVOLUCAO_PENDENTE'] &&
         isOptStr(data, 'expira_em', 64) &&
         isOptStr(data, 'data_reserva', 40) &&
         isOptStr(data, 'motivo_cancelamento', 300) &&
@@ -683,7 +694,7 @@ service cloud.firestore {
       return data.keys().hasAll(['id', 'id_origem', 'tipo_origem', 'valor_centavos', 'status_pagamento', 'createdAt', 'updatedAt']) &&
         data.keys().hasOnly([
           'id', 'id_origem', 'tipo_origem', 'id_cliente', 'id_excursao',
-          'valor_centavos', 'taxa_operadora_centavos', 'valor_liquido_centavos',
+          'valor_centavos', 'taxa_operadora_centavos', 'valor_liquido_centavos', 'valor_estornado_centavos',
           'qtd_parcelas_maquininha', 'situacao_liquidacao', 'data_prevista_liquidacao',
           'data_liquidacao_efetiva', 'forma_pagamento', 'status_pagamento', 'data_pagamento',
           'referencia_externa', 'observacoes', 'chave_idempotencia', 'createdAt', 'updatedAt'
@@ -696,6 +707,7 @@ service cloud.firestore {
         data.valor_centavos is int && data.valor_centavos > 0 &&
         isOptIntNonNeg(data, 'taxa_operadora_centavos') &&
         isOptIntNonNeg(data, 'valor_liquido_centavos') &&
+        isOptIntNonNeg(data, 'valor_estornado_centavos') &&
         isOptIntNonNeg(data, 'qtd_parcelas_maquininha') &&
         isOptStr(data, 'situacao_liquidacao', 30) &&
         isOptStr(data, 'data_prevista_liquidacao', 40) &&
@@ -808,7 +820,8 @@ service cloud.firestore {
           'qtd_pessoas', 'qtd_noites', 'categoria', 'subtipo_aplicacao',
           'tipo_custo', 'unidade_medida', 'descricao', 'valor_centavos',
           'valor_unitario_previsto_centavos', 'fator_quantidade', 'valor_realizado_centavos',
-          'data_contratacao_prevista', 'data_vencimento_prevista', 'observacoes', 'status', 'updatedAt'
+          'data_contratacao', 'data_contratacao_prevista', 'data_vencimento_prevista',
+          'valor_contratado_centavos', 'etapa_custo', 'observacoes', 'status', 'updatedAt'
         ]) &&
         isValidId(data.id) &&
         isValidId(data.id_excursao) &&
@@ -826,6 +839,10 @@ service cloud.firestore {
         isOptIntNonNeg(data, 'valor_unitario_previsto_centavos') &&
         isOptNumberNonNeg(data, 'fator_quantidade') &&
         isOptIntNonNeg(data, 'valor_realizado_centavos') &&
+        isOptIntNonNeg(data, 'valor_contratado_centavos') &&
+        isOptStr(data, 'etapa_custo', 20) &&
+        (!('etapa_custo' in data) || data.etapa_custo in ['PREVISTO', 'CONTRATADO', 'INCORRIDO']) &&
+        isOptStr(data, 'data_contratacao', 24) &&
         isOptStr(data, 'data_contratacao_prevista', 24) &&
         isOptStr(data, 'data_vencimento_prevista', 24) &&
         isOptStr(data, 'observacoes', 1000) &&
@@ -1240,15 +1257,17 @@ service cloud.firestore {
       );
       allow list: if isAdmin() || (isEmailVerifiedSignedIn() && resource.data.email.lower() == authEmailLower());
 
+      // Somente a conta proprietária administra a lista de sócios autorizados.
+      // Os demais sócios podem operar o sistema, mas não conceder acesso a terceiros.
       allow create: if isValidId(usuarioId) &&
-        isActiveMember() &&
+        isMasterOwner() &&
         isValidUsuario(incoming()) &&
         incoming().id == usuarioId &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time;
 
       allow update: if isValidId(usuarioId) &&
-        isActiveMember() &&
+        isMasterOwner() &&
         isValidUsuario(incoming()) &&
         incoming().id == usuarioId &&
         (!('id' in existing()) || incoming().id == existing().id) &&
@@ -1259,7 +1278,7 @@ service cloud.firestore {
         ) &&
         incoming().updatedAt == request.time;
 
-      allow delete: if isValidId(usuarioId) && isActiveMember();
+      allow delete: if isValidId(usuarioId) && isMasterOwner();
     }
 
     match /auth_uid_index/{uid} {
@@ -1316,7 +1335,7 @@ service cloud.firestore {
           (masterLockExists() && masterLockData().master_uid == request.auth.uid)
         );
 
-      allow delete: if isValidId(uid) && isActiveMember();
+      allow delete: if isValidId(uid) && isMasterOwner();
     }
 
     match /sistema_bootstrap/{lockId} {
@@ -1338,7 +1357,7 @@ service cloud.firestore {
       allow get: if isValidId(perfilId) && isActiveMember();
       allow list: if isActiveMember();
       allow create, update: if isValidId(perfilId) &&
-        (isAdmin() || isMasterBootstrap()) &&
+        isMasterOwner() &&
         isValidPerfil(incoming()) &&
         incoming().id == perfilId &&
         incoming().updatedAt == request.time;
@@ -1349,7 +1368,7 @@ service cloud.firestore {
       allow get: if isValidId(permissaoId) && isActiveMember();
       allow list: if isActiveMember();
       allow create, update: if isValidId(permissaoId) &&
-        (isAdmin() || isMasterBootstrap()) &&
+        isMasterOwner() &&
         isValidPermissao(incoming()) &&
         incoming().id == permissaoId &&
         incoming().updatedAt == request.time;
@@ -1566,7 +1585,7 @@ service cloud.firestore {
             'capacidade_legal_passageiros', 'qtd_assentos_fisicos_passageiros',
             'qtd_assentos_tripulacao_cabine', 'qtd_andares', 'layout_mapa_json',
             'possui_ar_condicionado', 'possui_sanitario', 'possui_wifi', 'placa',
-            'observacoes', 'status', 'updatedAt'
+            'observacoes', 'status', 'excursao_alocacoes', 'revision_alocacao', 'updatedAt'
           ])
         );
       allow delete: if isActiveMember();
@@ -1705,15 +1724,30 @@ service cloud.firestore {
           ])) ||
           (canWriteOperations() &&
             incoming().status_reserva in ['CANCELADA', 'NO_SHOW', 'EXPIRADA'] &&
-            incoming().saldo_pendente_centavos == 0 &&
+            incoming().valor_multa_retida_centavos <= existing().valor_liquido_centavos &&
+            incoming().saldo_pendente_centavos ==
+              (incoming().valor_multa_retida_centavos > existing().get('valor_pago_centavos', 0)
+                ? incoming().valor_multa_retida_centavos - existing().get('valor_pago_centavos', 0)
+                : 0) &&
+            incoming().valor_devolucao_pendente_centavos ==
+              (existing().get('valor_pago_centavos', 0) > incoming().valor_multa_retida_centavos
+                ? existing().get('valor_pago_centavos', 0) - incoming().valor_multa_retida_centavos
+                : 0) &&
+            incoming().status_financeiro ==
+              (incoming().valor_devolucao_pendente_centavos > 0
+                ? 'DEVOLUCAO_PENDENTE'
+                : incoming().saldo_pendente_centavos > 0
+                  ? (existing().get('valor_pago_centavos', 0) > 0 ? 'PARCIAL' : 'PENDENTE')
+                  : 'QUITADA') &&
             incoming().diff(existing()).affectedKeys().hasOnly([
               'status_reserva', 'regra_cancelamento_aplicada', 'valor_multa_retida_centavos',
-              'motivo_cancelamento', 'saldo_pendente_centavos', 'updatedAt'
+              'valor_devolucao_pendente_centavos', 'motivo_cancelamento',
+              'saldo_pendente_centavos', 'status_financeiro', 'updatedAt'
             ])
           ) ||
           (canWriteFinance() && incoming().diff(existing()).affectedKeys().hasOnly([
             'valor_pago_centavos', 'saldo_pendente_centavos', 'regra_cancelamento_aplicada',
-            'valor_multa_retida_centavos', 'status_reserva', 'status_financeiro', 'updatedAt'
+            'valor_multa_retida_centavos', 'valor_devolucao_pendente_centavos', 'status_reserva', 'status_financeiro', 'updatedAt'
           ]))
         );
 
@@ -1851,7 +1885,7 @@ service cloud.firestore {
         (existing().status_pagamento != 'ESTORNADO' || isAdmin()) && (
           isAdmin() ||
           incoming().diff(existing()).affectedKeys().hasOnly([
-            'taxa_operadora_centavos', 'valor_liquido_centavos', 'qtd_parcelas_maquininha',
+            'taxa_operadora_centavos', 'valor_liquido_centavos', 'valor_estornado_centavos', 'qtd_parcelas_maquininha',
             'situacao_liquidacao', 'data_prevista_liquidacao', 'data_liquidacao_efetiva',
             'status_pagamento', 'data_pagamento', 'forma_pagamento', 'referencia_externa',
             'observacoes', 'updatedAt'

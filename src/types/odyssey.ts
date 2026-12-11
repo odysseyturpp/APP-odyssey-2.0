@@ -648,6 +648,9 @@ export interface SalvarCustoExcursaoPayload {
   valor_unitario_previsto: number;
   fator_quantidade?: number;
   valor_realizado?: number;
+  valor_contratado?: number;
+  etapa_custo?: 'PREVISTO' | 'CONTRATADO' | 'INCORRIDO';
+  data_contratacao?: string;
   data_contratacao_prevista?: string;
   data_vencimento_prevista?: string;
   observacoes?: string;
@@ -747,6 +750,8 @@ export interface CriarPreReservaPayload {
     id_embarque: string;
     categoria_tarifa?: string;
     ocupa_assento?: boolean;
+    conta_capacidade_legal?: boolean;
+    gera_custo_variavel?: boolean;
     valor_individual?: number;
   }>;
   parcelas?: Array<{
@@ -909,6 +914,14 @@ export interface PagarDespesaPayload {
 }
 
 export interface PainelFinanceiroExcursaoResponse {
+  passageiros_ocupam_assento: number;
+  passageiros_capacidade_legal: number;
+  passageiros_com_custo_variavel: number;
+  passageiros_pagantes: number;
+  cortesias_e_gratuitos: number;
+  custos_etapa_previsto: number;
+  custos_etapa_contratado: number;
+  custos_etapa_incorridos: number;
   custo_fixo_previsto: number;
   custo_variavel_unitario: number;
   orcamento_atualizado_meta: number;

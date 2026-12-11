@@ -37,6 +37,8 @@ interface ReservaDoc {
   valor_liquido_centavos: number;
   valor_pago_centavos: number;
   saldo_pendente_centavos: number;
+  valor_multa_retida_centavos?: number;
+  valor_devolucao_pendente_centavos?: number;
   status_reserva: string;
   status_financeiro: string;
 }
@@ -65,6 +67,7 @@ interface PagamentoDoc {
   valor_centavos: number;
   taxa_operadora_centavos?: number;
   valor_liquido_centavos?: number;
+  valor_estornado_centavos?: number;
   qtd_parcelas_maquininha?: number;
   situacao_liquidacao?: string;
   data_prevista_liquidacao?: string;
@@ -146,6 +149,15 @@ interface LancamentoDoc {
   updatedAt?: string;
 }
 
+function deterministicOperationId(prefix: string, key: string): string {
+  let hash = 14695981039346656037n;
+  for (const byte of new TextEncoder().encode(key)) {
+    hash ^= BigInt(byte);
+    hash = BigInt.asUintN(64, hash * 1099511628211n);
+  }
+  return `${prefix}_${hash.toString(16)}`;
+}
+
 function deriveParcelaStatus(
   valorParcelaCent: number,
   valorPagoCent: number,
@@ -174,25 +186,20 @@ export async function painelFinanceiroExcursao(
     throw new OdysseyServiceError('NAO_ENCONTRADO', 'Excursão não encontrada.');
   }
   const [assentos, reservas, resPax, custos, despesas] = await Promise.all([
-    store.listDocs<AssentoDoc>('assentos', {
+    store.listDocsAll<AssentoDoc>('assentos', {
       filters: [{ field: 'id_excursao', op: '==', value: id_excursao }],
-      limitCount: 300,
     }),
-    store.listDocs<ReservaDoc>('reservas', {
+    store.listDocsAll<ReservaDoc>('reservas', {
       filters: [{ field: 'id_excursao', op: '==', value: id_excursao }],
-      limitCount: 500,
     }),
-    store.listDocs<Record<string, unknown>>('reserva_passageiros', {
+    store.listDocsAll<Record<string, unknown>>('reserva_passageiros', {
       filters: [{ field: 'id_excursao', op: '==', value: id_excursao }],
-      limitCount: 1000,
     }),
-    store.listDocs<Record<string, unknown>>('custos', {
+    store.listDocsAll<Record<string, unknown>>('custos', {
       filters: [{ field: 'id_excursao', op: '==', value: id_excursao }],
-      limitCount: 200,
     }),
-    store.listDocs<DespesaDoc>('despesas', {
+    store.listDocsAll<DespesaDoc>('despesas', {
       filters: [{ field: 'id_excursao', op: '==', value: id_excursao }],
-      limitCount: 300,
     }),
   ]);
   const ocupacao = computeOcupacaoLive(
@@ -223,9 +230,8 @@ export async function gerarParcelas(
     );
   }
 
-  const existingParcelas = await store.listDocs<ParcelaDoc>('parcelas', {
+  const existingParcelas = await store.listDocsAll<ParcelaDoc>('parcelas', {
     filters: [{ field: 'id_origem', op: '==', value: payload.id_reserva }],
-    limitCount: 120,
   });
 
   const novas = await store.runTransaction(async (tx) => {
@@ -359,37 +365,70 @@ export async function registrarPagamento(
       limitCount: 2,
     });
     if (dup[0]) {
+      if (
+        dup[0].id_origem !== payload.id_reserva ||
+        dup[0].valor_centavos !== valorBrutoCent ||
+        dup[0].taxa_operadora_centavos !== taxaCent
+      ) {
+        throw new OdysseyServiceError(
+          'CHAVE_IDEMPOTENCIA_REUTILIZADA',
+          'A chave de idempotência já foi utilizada com dados diferentes.'
+        );
+      }
       return { idempotente: true, pagamento: dup[0] };
     }
   }
 
   const [parcelasExistentes, assentosReserva, receitasReserva] = await Promise.all([
-    store.listDocs<ParcelaDoc>('parcelas', {
+    store.listDocsAll<ParcelaDoc>('parcelas', {
       filters: [{ field: 'id_origem', op: '==', value: payload.id_reserva }],
-      limitCount: 120,
     }),
-    store.listDocs<AssentoDoc>('assentos', {
+    store.listDocsAll<AssentoDoc>('assentos', {
       filters: [{ field: 'id_reserva_atual', op: '==', value: payload.id_reserva }],
-      limitCount: 100,
     }),
-    store.listDocs<Record<string, unknown>>('receitas', {
+    store.listDocsAll<Record<string, unknown>>('receitas', {
       filters: [{ field: 'id_origem', op: '==', value: payload.id_reserva }],
-      limitCount: 10,
     }),
   ]);
 
-  const pagId = generateId('pag');
+  const pagId = payload.chave_idempotencia
+    ? deterministicOperationId('pag', payload.chave_idempotencia)
+    : generateId('pag');
   const statusPg = payload.status || 'CONFIRMADO';
+  let duplicatePayment: PagamentoDoc | null = null;
 
   await store.runTransaction(async (tx) => {
+    // O ID determinístico é lido dentro da transação: duas requisições
+    // concorrentes com a mesma chave não conseguem aplicar o pagamento duas vezes.
+    const previousPayment = await tx.getDoc<PagamentoDoc>('pagamentos', pagId);
+    if (previousPayment) {
+      if (
+        previousPayment.id_origem !== payload.id_reserva ||
+        previousPayment.valor_centavos !== valorBrutoCent ||
+        previousPayment.taxa_operadora_centavos !== taxaCent
+      ) {
+        throw new OdysseyServiceError(
+          'CHAVE_IDEMPOTENCIA_REUTILIZADA',
+          'A chave de idempotência já foi utilizada com dados diferentes.'
+        );
+      }
+      duplicatePayment = previousPayment;
+      return;
+    }
     const res = await tx.getDoc<ReservaDoc>('reservas', payload.id_reserva);
     if (!res) {
       throw new OdysseyServiceError('NAO_ENCONTRADO', 'Reserva não encontrada.');
     }
-    if (['CANCELADA', 'EXPIRADA'].includes(res.status_reserva)) {
+    const reservaEmEncerramento = ['CANCELADA', 'NO_SHOW'].includes(res.status_reserva);
+    if (
+      res.status_reserva === 'EXPIRADA' ||
+      (reservaEmEncerramento &&
+        (Number(res.saldo_pendente_centavos || 0) <= 0 ||
+          Number(res.valor_devolucao_pendente_centavos || 0) > 0))
+    ) {
       throw new OdysseyServiceError(
         'ESTADO_TERMINAL',
-        'Não é possível registrar pagamento em reserva cancelada ou expirada.'
+        'A reserva encerrada não possui multa pendente para recebimento.'
       );
     }
 
@@ -539,9 +578,12 @@ export async function registrarPagamento(
       }
 
       const nextPagoReserva = (res.valor_pago_centavos || 0) + valorBrutoCent;
+      const baseObrigacaoReserva = reservaEmEncerramento
+        ? Number(res.valor_multa_retida_centavos || 0)
+        : res.valor_liquido_centavos;
       const nextSaldoReserva = Math.max(
         0,
-        res.valor_liquido_centavos - nextPagoReserva
+        baseObrigacaoReserva - nextPagoReserva
       );
       const nextStatusFin =
         nextSaldoReserva === 0
@@ -613,8 +655,11 @@ export async function registrarPagamento(
     });
   });
 
+  if (duplicatePayment) {
+    return { idempotente: true, pagamento: duplicatePayment };
+  }
   const saved = await store.getDoc<PagamentoDoc>('pagamentos', pagId);
-  return { idempotent: false, pagamento: saved };
+  return { idempotente: false, pagamento: saved };
 }
 
 export async function confirmarPagamentoPendente(
@@ -637,13 +682,11 @@ export async function confirmarPagamentoPendente(
   }
 
   const [parcelas, assentos] = await Promise.all([
-    store.listDocs<ParcelaDoc>('parcelas', {
+    store.listDocsAll<ParcelaDoc>('parcelas', {
       filters: [{ field: 'id_origem', op: '==', value: pg.id_origem }],
-      limitCount: 120,
     }),
-    store.listDocs<AssentoDoc>('assentos', {
+    store.listDocsAll<AssentoDoc>('assentos', {
       filters: [{ field: 'id_reserva_atual', op: '==', value: pg.id_origem }],
-      limitCount: 100,
     }),
   ]);
 
@@ -818,9 +861,8 @@ export async function alocarPagamento(
   if (!pg) {
     throw new OdysseyServiceError('NAO_ENCONTRADO', 'Pagamento não encontrado.');
   }
-  const existingAlocs = await store.listDocs<AlocacaoDoc>('alocacoes_pagamento', {
+  const existingAlocs = await store.listDocsAll<AlocacaoDoc>('alocacoes_pagamento', {
     filters: [{ field: 'id_pagamento', op: '==', value: pg.id }],
-    limitCount: 100,
   });
 
   await store.runTransaction(async (tx) => {
@@ -910,31 +952,65 @@ export async function estornarPagamento(
     );
   }
 
-  if (payload.chave_idempotencia) {
-    const dup = await store.listDocs<EstornoDoc>('estornos_pagamentos', {
-      filters: [
-        { field: 'chave_idempotencia', op: '==', value: payload.chave_idempotencia },
-      ],
+  const chaveIdempotencia = cleanText(payload.chave_idempotencia, 160);
+  const estornoId = chaveIdempotencia
+    ? deterministicOperationId('est', chaveIdempotencia)
+    : generateId('est');
+
+  const mesmoEstorno = (existing: EstornoDoc): boolean =>
+    existing.id_pagamento === payload.id_pagamento &&
+    existing.valor_estornado_centavos === valorEstornoCent &&
+    existing.motivo === motivo &&
+    (existing.forma_devolucao || 'PIX') === cleanText(payload.forma_devolucao || 'PIX', 60);
+
+  if (chaveIdempotencia) {
+    const dup = await store.getDoc<EstornoDoc>('estornos_pagamentos', estornoId);
+    if (dup) {
+      if (!mesmoEstorno(dup)) {
+        throw new OdysseyServiceError(
+          'CHAVE_IDEMPOTENCIA_REUTILIZADA',
+          'A chave de idempotência já foi utilizada com dados diferentes.'
+        );
+      }
+      return { idempotente: true, estorno: dup };
+    }
+    const legacyDup = await store.listDocs<EstornoDoc>('estornos_pagamentos', {
+      filters: [{ field: 'chave_idempotencia', op: '==', value: chaveIdempotencia }],
       limitCount: 2,
     });
-    if (dup[0]) {
-      return { idempotente: true, estorno: dup[0] };
+    if (legacyDup[0]) {
+      if (!mesmoEstorno(legacyDup[0])) {
+        throw new OdysseyServiceError(
+          'CHAVE_IDEMPOTENCIA_REUTILIZADA',
+          'A chave de idempotência já foi utilizada com dados diferentes.'
+        );
+      }
+      return { idempotente: true, estorno: legacyDup[0] };
     }
   }
 
   const [estornosPrevios, alocacoesPg] = await Promise.all([
-    store.listDocs<EstornoDoc>('estornos_pagamentos', {
+    store.listDocsAll<EstornoDoc>('estornos_pagamentos', {
       filters: [{ field: 'id_pagamento', op: '==', value: payload.id_pagamento }],
-      limitCount: 100,
     }),
-    store.listDocs<AlocacaoDoc>('alocacoes_pagamento', {
+    store.listDocsAll<AlocacaoDoc>('alocacoes_pagamento', {
       filters: [{ field: 'id_pagamento', op: '==', value: payload.id_pagamento }],
-      limitCount: 100,
     }),
   ]);
 
-  const estornoId = generateId('est');
-  await store.runTransaction(async (tx) => {
+  const transactionResult = await store.runTransaction(async (tx) => {
+    const existingEstorno = chaveIdempotencia
+      ? await tx.getDoc<EstornoDoc>('estornos_pagamentos', estornoId)
+      : null;
+    if (existingEstorno) {
+      if (!mesmoEstorno(existingEstorno)) {
+        throw new OdysseyServiceError(
+          'CHAVE_IDEMPOTENCIA_REUTILIZADA',
+          'A chave de idempotência já foi utilizada com dados diferentes.'
+        );
+      }
+      return { duplicate: existingEstorno as EstornoDoc | null };
+    }
     const pg = await tx.getDoc<PagamentoDoc>('pagamentos', payload.id_pagamento);
     if (!pg) {
       throw new OdysseyServiceError('NAO_ENCONTRADO', 'Pagamento não encontrado.');
@@ -957,9 +1033,12 @@ export async function estornarPagamento(
       if (p) parcelaMap.set(pid, p);
     }
 
-    const totalJaEstornado = estornosPrevios.reduce(
-      (s, e) => s + Number(e.valor_estornado_centavos || 0),
-      0
+    const totalJaEstornado = Math.max(
+      Number(pg.valor_estornado_centavos || 0),
+      estornosPrevios.reduce(
+        (s, e) => s + Number(e.valor_estornado_centavos || 0),
+        0
+      )
     );
     const disponivelEstorno = Math.max(0, pg.valor_centavos - totalJaEstornado);
     if (valorEstornoCent > disponivelEstorno) {
@@ -1006,11 +1085,13 @@ export async function estornarPagamento(
         parcela.valor_pago_centavos = nextPagoParcela;
         await tx.updateDoc('parcelas', parcela.id, {
           valor_pago_centavos: nextPagoParcela,
-          status_parcela: deriveParcelaStatus(
-            parcela.valor_parcela_centavos,
-            nextPagoParcela,
-            parcela.data_vencimento
-          ),
+          status_parcela: parcela.status_parcela === 'CANCELADA'
+            ? 'CANCELADA'
+            : deriveParcelaStatus(
+                parcela.valor_parcela_centavos,
+                nextPagoParcela,
+                parcela.data_vencimento
+              ),
           updatedAt: ts,
         });
       }
@@ -1019,6 +1100,7 @@ export async function estornarPagamento(
 
     const novoTotalEstornado = totalJaEstornado + valorEstornoCent;
     await tx.updateDoc('pagamentos', pg.id, {
+      valor_estornado_centavos: novoTotalEstornado,
       status_pagamento:
         novoTotalEstornado >= pg.valor_centavos ? 'ESTORNADO' : pg.status_pagamento,
       observacoes: cleanText(
@@ -1028,20 +1110,38 @@ export async function estornarPagamento(
       updatedAt: ts,
     });
 
+    const reservaEncerrada = ['CANCELADA', 'NO_SHOW', 'EXPIRADA'].includes(res.status_reserva);
+    const devolucaoPendenteAtual = Math.max(0, Number(res.valor_devolucao_pendente_centavos || 0));
+    if (reservaEncerrada && valorEstornoCent > devolucaoPendenteAtual) {
+      throw new OdysseyServiceError(
+        'ESTORNO_EXCEDE_DEVOLUCAO_PENDENTE',
+        'O estorno excede o valor de devolução pendente após o cancelamento.'
+      );
+    }
     const nextPagoReserva = Math.max(0, (res.valor_pago_centavos || 0) - valorEstornoCent);
-    const nextSaldoReserva = Math.max(
-      0,
-      res.valor_liquido_centavos - nextPagoReserva
-    );
+    const obrigacaoReserva = reservaEncerrada
+      ? Number(res.valor_multa_retida_centavos || 0)
+      : res.valor_liquido_centavos;
+    const nextSaldoReserva = Math.max(0, obrigacaoReserva - nextPagoReserva);
+    const nextDevolucaoPendente = reservaEncerrada
+      ? Math.max(0, devolucaoPendenteAtual - valorEstornoCent)
+      : devolucaoPendenteAtual;
+    const nextStatusFinanceiro = reservaEncerrada
+      ? nextDevolucaoPendente > 0
+        ? 'DEVOLUCAO_PENDENTE'
+        : nextSaldoReserva > 0
+          ? nextPagoReserva > 0 ? 'PARCIAL' : 'PENDENTE'
+          : 'QUITADA'
+      : nextPagoReserva === 0
+        ? 'ESTORNADA'
+        : nextSaldoReserva === 0
+          ? 'QUITADA'
+          : 'PARCIAL';
     await tx.updateDoc('reservas', res.id, {
       valor_pago_centavos: nextPagoReserva,
       saldo_pendente_centavos: nextSaldoReserva,
-      status_financeiro:
-        nextPagoReserva === 0
-          ? 'ESTORNADA'
-          : nextSaldoReserva === 0
-            ? 'QUITADA'
-            : 'PARCIAL',
+      valor_devolucao_pendente_centavos: nextDevolucaoPendente,
+      status_financeiro: nextStatusFinanceiro,
       updatedAt: ts,
     });
 
@@ -1067,8 +1167,12 @@ export async function estornarPagamento(
       motivo,
       dados_depois: { id_pagamento: pg.id, valor_estornado_centavos: valorEstornoCent },
     });
+    return { duplicate: null as EstornoDoc | null };
   });
 
+  if (transactionResult.duplicate) {
+    return { idempotente: true, estorno: transactionResult.duplicate };
+  }
   return { estorno: await store.getDoc('estornos_pagamentos', estornoId) };
 }
 
@@ -1077,27 +1181,72 @@ export async function salvarDespesa(
   payload: SalvarDespesaPayload
 ): Promise<Record<string, unknown>> {
   const { actor } = await requireAuthenticatedActor(store, 'financeiro:despesas');
-  const valorCent = toCentavos(payload.valor_obrigacao);
-  if (valorCent < 0) {
+  if (
+    typeof payload.valor_obrigacao !== 'number' ||
+    !Number.isFinite(payload.valor_obrigacao) ||
+    payload.valor_obrigacao < 0
+  ) {
     throw new OdysseyServiceError(
       'VALIDACAO_VALOR',
-      'O valor da despesa não pode ser negativo.'
+      'O valor da despesa deve ser um número válido maior ou igual a zero.'
     );
   }
+  const valorCent = toCentavos(payload.valor_obrigacao);
   const existing = payload.id
     ? await store.getDoc<DespesaDoc>('despesas', payload.id)
     : null;
   if (payload.id && !existing) {
     throw new OdysseyServiceError('NAO_ENCONTRADO', 'Despesa não encontrada.');
   }
+  if (existing && valorCent < Number(existing.valor_pago_centavos || 0)) {
+    throw new OdysseyServiceError(
+      'VALOR_INFERIOR_AO_PAGO',
+      'O valor da obrigação não pode ficar abaixo do total já pago. Registre primeiro o estorno ou ajuste financeiro correspondente.'
+    );
+  }
+
+  const targetExcursaoId = cleanText(
+    payload.id_excursao ?? existing?.id_excursao,
+    128
+  );
+  const targetCustoId = cleanText(
+    payload.id_custo_planejado ?? existing?.id_custo_planejado,
+    128
+  );
+  if (targetExcursaoId) {
+    const excursao = await store.getDoc('excursoes', targetExcursaoId);
+    if (!excursao) {
+      throw new OdysseyServiceError('EXCURSAO_NAO_ENCONTRADA', 'A excursão vinculada à despesa não existe.');
+    }
+  }
+  if (targetCustoId) {
+    const custo = await store.getDoc<{ id: string; id_excursao: string }>('custos', targetCustoId);
+    if (!custo || !targetExcursaoId || custo.id_excursao !== targetExcursaoId) {
+      throw new OdysseyServiceError(
+        'CUSTO_NAO_PERTENCE_EXCURSAO',
+        'O custo planejado deve pertencer à mesma excursão vinculada à despesa.'
+      );
+    }
+  }
+  if (
+    existing &&
+    Number(existing.valor_pago_centavos || 0) > 0 &&
+    (targetExcursaoId !== String(existing.id_excursao || '') ||
+      targetCustoId !== String(existing.id_custo_planejado || ''))
+  ) {
+    throw new OdysseyServiceError(
+      'VINCULO_DESPESA_COM_PAGAMENTO',
+      'Não é permitido alterar a excursão ou o custo vinculado após existir pagamento registrado.'
+    );
+  }
 
   const id = existing?.id || generateId('dsp');
   const ts = store.serverTimestampValue();
   const docData: DespesaDoc = {
     id,
-    id_excursao: cleanText(payload.id_excursao, 128),
+    id_excursao: targetExcursaoId,
     id_fornecedor: cleanText(payload.id_fornecedor, 128),
-    id_custo_planejado: cleanText(payload.id_custo_planejado, 128),
+    id_custo_planejado: targetCustoId,
     tipo_custo: 'VARIAVEL',
     categoria: cleanText(payload.categoria, 80),
     descricao: cleanText(payload.descricao, 300),
@@ -1113,19 +1262,39 @@ export async function salvarDespesa(
     observacoes: cleanText(payload.observacoes, 1000),
   };
 
-  if (existing) {
-    await store.updateDoc('despesas', id, { ...docData, updatedAt: ts });
-  } else {
-    await store.setDoc('despesas', id, { ...docData, createdAt: ts, updatedAt: ts });
-  }
-
-  await appendAuditRecord(store, null, actor, {
-    acao: existing ? 'EDITAR_DESPESA' : 'CRIAR_DESPESA',
-    aba_entidade: 'DESPESAS',
-    id_entidade: id,
-    motivo: docData.descricao,
-    dados_antes: existing,
-    dados_depois: docData,
+  await store.runTransaction(async (tx) => {
+    const current = await tx.getDoc<DespesaDoc>('despesas', id);
+    if (existing && !current) {
+      throw new OdysseyServiceError('NAO_ENCONTRADO', 'A despesa foi removida durante a edição.');
+    }
+    if (!existing && current) {
+      throw new OdysseyServiceError('CONFLITO_CADASTRO', 'A despesa já foi criada por outra operação.');
+    }
+    const pagoAtual = Number(current?.valor_pago_centavos || 0);
+    if (current && valorCent < pagoAtual) {
+      throw new OdysseyServiceError(
+        'VALOR_INFERIOR_AO_PAGO',
+        'O valor da obrigação não pode ficar abaixo do total já pago. Registre primeiro o estorno ou ajuste financeiro correspondente.'
+      );
+    }
+    const nextDoc: DespesaDoc = {
+      ...docData,
+      valor_pago_centavos: pagoAtual,
+      status_pagamento: current?.status_pagamento || 'PENDENTE',
+    };
+    if (current) {
+      await tx.setDoc('despesas', id, { ...nextDoc, createdAt: current.createdAt || ts, updatedAt: ts });
+    } else {
+      await tx.setDoc('despesas', id, { ...nextDoc, createdAt: ts, updatedAt: ts });
+    }
+    await appendAuditRecord(store, tx, actor, {
+      acao: current ? 'EDITAR_DESPESA' : 'CRIAR_DESPESA',
+      aba_entidade: 'DESPESAS',
+      id_entidade: id,
+      motivo: nextDoc.descricao,
+      dados_antes: current,
+      dados_depois: nextDoc,
+    });
   });
 
   return {
@@ -1161,12 +1330,38 @@ export async function pagarDespesa(
       limitCount: 2,
     });
     if (dup[0]) {
+      if (
+        dup[0].id_despesa !== payload.id_despesa ||
+        Number(dup[0].valor_centavos) !== valorCent
+      ) {
+        throw new OdysseyServiceError(
+          'CHAVE_IDEMPOTENCIA_REUTILIZADA',
+          'A chave de idempotência já foi utilizada com dados diferentes.'
+        );
+      }
       return { idempotente: true, pagamento_despesa: dup[0] };
     }
   }
 
-  const pagDespId = generateId('pgd');
+  const pagDespId = payload.chave_idempotencia
+    ? deterministicOperationId('pgd', payload.chave_idempotencia)
+    : generateId('pgd');
+  let duplicateExpensePayment: Record<string, unknown> | null = null;
   await store.runTransaction(async (tx) => {
+    const previousPayment = await tx.getDoc<Record<string, unknown>>('pagamentos_despesas', pagDespId);
+    if (previousPayment) {
+      if (
+        previousPayment.id_despesa !== payload.id_despesa ||
+        previousPayment.valor_centavos !== valorCent
+      ) {
+        throw new OdysseyServiceError(
+          'CHAVE_IDEMPOTENCIA_REUTILIZADA',
+          'A chave de idempotência já foi utilizada com dados diferentes.'
+        );
+      }
+      duplicateExpensePayment = previousPayment;
+      return;
+    }
     const desp = await tx.getDoc<DespesaDoc>('despesas', payload.id_despesa);
     if (!desp) {
       throw new OdysseyServiceError('NAO_ENCONTRADO', 'Despesa não encontrada.');
@@ -1230,7 +1425,10 @@ export async function pagarDespesa(
     });
   });
 
-  return { pagamento_despesa: await store.getDoc('pagamentos_despesas', pagDespId) };
+  if (duplicateExpensePayment) {
+    return { idempotente: true, pagamento_despesa: duplicateExpensePayment };
+  }
+  return { idempotente: false, pagamento_despesa: await store.getDoc('pagamentos_despesas', pagDespId) };
 }
 
 export async function listarLancamentosFinanceiros(
@@ -1245,9 +1443,9 @@ export async function listarLancamentosFinanceiros(
 ): Promise<LancamentoFinanceiroRegistro[]> {
   await requireAuthenticatedActor(store, 'financeiro:ler');
   const [docs, clientes, fornecedores] = await Promise.all([
-    store.listDocs<LancamentoDoc>('lancamentos_financeiros', { limitCount: 1000 }),
-    store.listDocs<Record<string, unknown>>('clientes', { limitCount: 500 }),
-    store.listDocs<Record<string, unknown>>('fornecedores', { limitCount: 300 }),
+    store.listDocsAll<LancamentoDoc>('lancamentos_financeiros'),
+    store.listDocsAll<Record<string, unknown>>('clientes'),
+    store.listDocsAll<Record<string, unknown>>('fornecedores'),
   ]);
 
   const cliMap = new Map(clientes.map((c) => [String(c.id), String(c.nome_completo || '')]));
@@ -1439,14 +1637,14 @@ export async function obterVisaoGeralFinanceiro(
     clientes,
     fornecedores,
   ] = await Promise.all([
-    store.listDocs<ExcursaoDoc>('excursoes', { limitCount: 400 }),
-    store.listDocs<ReservaDoc>('reservas', { limitCount: 1000 }),
-    store.listDocs<ParcelaDoc>('parcelas', { limitCount: 1000 }),
-    store.listDocs<DespesaDoc>('despesas', { limitCount: 500 }),
-    store.listDocs<Record<string, unknown>>('vendas', { limitCount: 500 }),
+    store.listDocsAll<ExcursaoDoc>('excursoes'),
+    store.listDocsAll<ReservaDoc>('reservas'),
+    store.listDocsAll<ParcelaDoc>('parcelas'),
+    store.listDocsAll<DespesaDoc>('despesas'),
+    store.listDocsAll<Record<string, unknown>>('vendas'),
     listarLancamentosFinanceiros(store),
-    store.listDocs<Record<string, unknown>>('clientes', { limitCount: 500 }),
-    store.listDocs<Record<string, unknown>>('fornecedores', { limitCount: 300 }),
+    store.listDocsAll<Record<string, unknown>>('clientes'),
+    store.listDocsAll<Record<string, unknown>>('fornecedores'),
   ]);
 
   const excMap = new Map(excursoes.map((e) => [e.id, e]));

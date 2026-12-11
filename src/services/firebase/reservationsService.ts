@@ -45,6 +45,7 @@ interface ReservaDoc {
   condicao_comercial?: string;
   regra_cancelamento_aplicada?: string;
   valor_multa_retida_centavos?: number;
+  valor_devolucao_pendente_centavos?: number;
   status_reserva: string;
   status_financeiro: string;
   expira_em?: string;
@@ -66,6 +67,8 @@ interface ReservaPassageiroDoc {
   id_ponto_embarque?: string;
   categoria_tarifa?: string;
   ocupa_assento?: boolean;
+  conta_capacidade_legal?: boolean;
+  gera_custo_variavel?: boolean;
   crianca_colo?: boolean;
   valor_individual_centavos?: number;
   embarcou_ida?: boolean;
@@ -113,9 +116,9 @@ export async function listarReservas(
   }
 
   const [reservas, excursoes, clientes] = await Promise.all([
-    store.listDocs<ReservaDoc>('reservas', { filters, limitCount: 1000 }),
-    store.listDocs<ExcursaoDoc>('excursoes', { limitCount: 400 }),
-    store.listDocs<Record<string, unknown>>('clientes', { limitCount: 500 }),
+    store.listDocsAll<ReservaDoc>('reservas', { filters }),
+    store.listDocsAll<ExcursaoDoc>('excursoes'),
+    store.listDocsAll<Record<string, unknown>>('clientes'),
   ]);
 
   const excMap = new Map(excursoes.map((e) => [e.id, e]));
@@ -183,26 +186,22 @@ export async function detalharReserva(
   ] = await Promise.all([
     store.getDoc<ExcursaoDoc>('excursoes', res.id_excursao),
     store.getDoc<Record<string, unknown>>('clientes', res.id_cliente_titular),
-    store.listDocs<ReservaPassageiroDoc>('reserva_passageiros', {
+    store.listDocsAll<ReservaPassageiroDoc>('reserva_passageiros', {
       filters: [{ field: 'id_reserva', op: '==', value: res.id }],
-      limitCount: 100,
     }),
-    store.listDocs<Record<string, unknown>>('passageiros', { limitCount: 500 }),
-    store.listDocs<Record<string, unknown>>('embarques', {
+    store.listDocsAll<Record<string, unknown>>('passageiros'),
+    store.listDocsAll<Record<string, unknown>>('embarques', {
       filters: [{ field: 'id_excursao', op: '==', value: res.id_excursao }],
-      limitCount: 100,
     }),
-    store.listDocs<Record<string, unknown>>('pontos_embarque', { limitCount: 300 }),
+    store.listDocsAll<Record<string, unknown>>('pontos_embarque'),
     canFinance
-      ? store.listDocs<Record<string, unknown>>('parcelas', {
+      ? store.listDocsAll<Record<string, unknown>>('parcelas', {
           filters: [{ field: 'id_origem', op: '==', value: res.id }],
-          limitCount: 100,
         })
       : Promise.resolve([]),
     canFinance
-      ? store.listDocs<Record<string, unknown>>('pagamentos', {
+      ? store.listDocsAll<Record<string, unknown>>('pagamentos', {
           filters: [{ field: 'id_origem', op: '==', value: res.id }],
-          limitCount: 100,
         })
       : Promise.resolve([]),
   ]);
@@ -320,17 +319,14 @@ export async function criarPreReserva(
   // Pré-consulta IDs existentes na excursão para revalidar atômica e estritamente dentro da transação
   const [existingResPaxForExc, existingAssentosExc, existingReservasExc] =
     await Promise.all([
-      store.listDocs<ReservaPassageiroDoc>('reserva_passageiros', {
+      store.listDocsAll<ReservaPassageiroDoc>('reserva_passageiros', {
         filters: [{ field: 'id_excursao', op: '==', value: payload.id_excursao }],
-        limitCount: 500,
       }),
-      store.listDocs<AssentoDoc>('assentos', {
+      store.listDocsAll<AssentoDoc>('assentos', {
         filters: [{ field: 'id_excursao', op: '==', value: payload.id_excursao }],
-        limitCount: 300,
       }),
-      store.listDocs<ReservaDoc>('reservas', {
+      store.listDocsAll<ReservaDoc>('reservas', {
         filters: [{ field: 'id_excursao', op: '==', value: payload.id_excursao }],
-        limitCount: 500,
       }),
     ]);
 
@@ -416,10 +412,19 @@ export async function criarPreReserva(
         rpId
       );
       if (freshRp && freshRp.status === 'ATIVO' && activeReservaIds.has(freshRp.id_reserva)) {
-        currentActivePaxCount += 1;
+        if (freshRp.conta_capacidade_legal !== false) currentActivePaxCount += 1;
         activePassengerSet.add(freshRp.id_passageiro);
       }
     }
+
+    const reservedPassengerIds = new Set<string>(
+      Array.isArray(exc.passageiros_reservados_ids)
+        ? exc.passageiros_reservados_ids
+        : Array.from(activePassengerSet)
+    );
+    const currentLegalReservedCount = Number.isSafeInteger(Number(exc.passageiros_capacidade_legal_reservados))
+      ? Number(exc.passageiros_capacidade_legal_reservados)
+      : currentActivePaxCount;
 
     // Lê status atualizado dos assentos da excursão para verificar disponibilidade real
     let occupiedSeatCount = 0;
@@ -447,7 +452,7 @@ export async function criarPreReserva(
     }
 
     for (const paxInput of payload.passageiros) {
-      if (activePassengerSet.has(paxInput.id_passageiro)) {
+      if (reservedPassengerIds.has(paxInput.id_passageiro)) {
         const paxNome = String(
           paxDocsMap.get(paxInput.id_passageiro)?.nome_completo ||
             paxInput.id_passageiro
@@ -459,8 +464,9 @@ export async function criarPreReserva(
       }
     }
 
+    const legalCapacityDemand = payload.passageiros.filter((p) => p.conta_capacidade_legal !== false).length;
     if (
-      currentActivePaxCount + payload.passageiros.length >
+      currentLegalReservedCount + legalCapacityDemand >
       exc.capacidade_legal_passageiros
     ) {
       throw new OdysseyServiceError(
@@ -586,6 +592,12 @@ export async function criarPreReserva(
     };
 
     // FASE 3: Todas as escritas na transação
+    await tx.updateDoc('excursoes', exc.id, {
+      passageiros_capacidade_legal_reservados: currentLegalReservedCount + legalCapacityDemand,
+      passageiros_reservados_ids: [...reservedPassengerIds, ...payload.passageiros.map((p) => p.id_passageiro)],
+      revision_reservas: Number(exc.revision_reservas || 0) + 1,
+      updatedAt: ts,
+    });
     await tx.setDoc('reservas', reservaId, {
       ...reservaDoc,
       createdAt: ts,
@@ -598,9 +610,15 @@ export async function criarPreReserva(
       const seat = paxInput.id_assento
         ? seatDocsMap.get(paxInput.id_assento)
         : undefined;
-      const occupies =
-        paxInput.ocupa_assento !== false &&
-        paxInput.categoria_tarifa !== 'CRIANCA_COLO';
+      const occupies = paxInput.ocupa_assento !== false && paxInput.categoria_tarifa !== 'CRIANCA_COLO';
+      const countsLegalCapacity = paxInput.conta_capacidade_legal !== false;
+      const generatesVariableCost = paxInput.gera_custo_variavel !== false;
+      if (paxInput.id_assento && !occupies) {
+        throw new OdysseyServiceError('ASSENTO_INCOMPATIVEL', 'Passageiro sem assento não pode receber uma poltrona vinculada.');
+      }
+      if (occupies && !paxInput.id_assento) {
+        throw new OdysseyServiceError('ASSENTO_OBRIGATORIO', 'Passageiro que ocupa assento precisa ter uma poltrona vinculada.');
+      }
       const rpId = generateId('rpx');
       const partId = generateId('prt');
 
@@ -617,6 +635,8 @@ export async function criarPreReserva(
           40
         ),
         ocupa_assento: occupies,
+        conta_capacidade_legal: countsLegalCapacity,
+        gera_custo_variavel: generatesVariableCost,
         crianca_colo: !occupies,
         valor_individual_centavos: valCent,
         embarcou_ida: false,
@@ -636,6 +656,9 @@ export async function criarPreReserva(
         id_passageiro: paxInput.id_passageiro,
         id_cliente: payload.id_cliente,
         numero_assento: seat?.numero_assento ?? 0,
+        ocupa_assento: occupies,
+        conta_capacidade_legal: countsLegalCapacity,
+        gera_custo_variavel: generatesVariableCost,
         crianca_colo: !occupies,
         status_participacao: 'ATIVO',
         updatedAt: ts,
@@ -726,12 +749,6 @@ export async function trocarAssento(
 ): Promise<Record<string, unknown>> {
   const { actor } = await requireAuthenticatedActor(store, 'reservas:escrever');
 
-  const partList = await store.listDocs<Record<string, unknown>>('participantes', {
-    filters: [{ field: 'id_excursao', op: '==', value: '' }],
-    limitCount: 1,
-  }).catch(() => []);
-  void partList;
-
   const rpPre = await store.getDoc<ReservaPassageiroDoc>(
     'reserva_passageiros',
     payload.id_reserva_passageiro
@@ -742,12 +759,9 @@ export async function trocarAssento(
       'Vínculo passageiro-reserva não encontrado.'
     );
   }
-  const partCandidates = await store.listDocs<Record<string, unknown>>(
+  const partCandidates = await store.listDocsAll<Record<string, unknown>>(
     'participantes',
-    {
-      filters: [{ field: 'id_reserva', op: '==', value: rpPre.id_reserva }],
-      limitCount: 100,
-    }
+    { filters: [{ field: 'id_reserva', op: '==', value: rpPre.id_reserva }] }
   );
   const matchingPart = partCandidates.find(
     (p) => p.id_passageiro === rpPre.id_passageiro
@@ -898,25 +912,20 @@ export async function gerarManifestoAnttDetalhado(
 
   const [resPax, reservas, passageiros, sensiveis, embarques, pontos] =
     await Promise.all([
-      store.listDocs<ReservaPassageiroDoc>('reserva_passageiros', {
+      store.listDocsAll<ReservaPassageiroDoc>('reserva_passageiros', {
         filters: [{ field: 'id_excursao', op: '==', value: id_excursao }],
-        limitCount: 500,
       }),
-      store.listDocs<ReservaDoc>('reservas', {
+      store.listDocsAll<ReservaDoc>('reservas', {
         filters: [{ field: 'id_excursao', op: '==', value: id_excursao }],
-        limitCount: 500,
       }),
-      store.listDocs<Record<string, unknown>>('passageiros', { limitCount: 500 }),
+      store.listDocsAll<Record<string, unknown>>('passageiros'),
       canFullDoc
-        ? store.listDocs<Record<string, unknown>>('passageiros_sensivel', {
-            limitCount: 500,
-          })
+        ? store.listDocsAll<Record<string, unknown>>('passageiros_sensivel')
         : Promise.resolve([]),
-      store.listDocs<Record<string, unknown>>('embarques', {
+      store.listDocsAll<Record<string, unknown>>('embarques', {
         filters: [{ field: 'id_excursao', op: '==', value: id_excursao }],
-        limitCount: 100,
       }),
-      store.listDocs<Record<string, unknown>>('pontos_embarque', { limitCount: 300 }),
+      store.listDocsAll<Record<string, unknown>>('pontos_embarque'),
     ]);
 
   const activeResIds = new Set(
@@ -992,19 +1001,16 @@ async function encerrarReservaComEstado(
     checkPermissionOnUser(user, 'financeiro:escrever');
 
   const [resPaxList, parcelasList, participantesList] = await Promise.all([
-    store.listDocs<ReservaPassageiroDoc>('reserva_passageiros', {
+    store.listDocsAll<ReservaPassageiroDoc>('reserva_passageiros', {
       filters: [{ field: 'id_reserva', op: '==', value: id_reserva }],
-      limitCount: 100,
     }),
     canFinanceParcelas
-      ? store.listDocs<Record<string, unknown>>('parcelas', {
+      ? store.listDocsAll<Record<string, unknown>>('parcelas', {
           filters: [{ field: 'id_origem', op: '==', value: id_reserva }],
-          limitCount: 100,
         })
       : Promise.resolve([]),
-    store.listDocs<Record<string, unknown>>('participantes', {
+    store.listDocsAll<Record<string, unknown>>('participantes', {
       filters: [{ field: 'id_reserva', op: '==', value: id_reserva }],
-      limitCount: 100,
     }),
   ]);
 
@@ -1013,7 +1019,7 @@ async function encerrarReservaComEstado(
     if (!res) {
       throw new OdysseyServiceError('NAO_ENCONTRADO', 'Reserva não encontrada.');
     }
-    if (['CANCELADA', 'EXPIRADA'].includes(res.status_reserva)) {
+    if (['CANCELADA', 'EXPIRADA', 'NO_SHOW'].includes(res.status_reserva)) {
       throw new OdysseyServiceError(
         'ESTADO_TERMINAL',
         `A reserva ${res.codigo_reserva} já está encerrada (${res.status_reserva}).`
@@ -1041,14 +1047,25 @@ async function encerrarReservaComEstado(
       res.valor_liquido_centavos,
       Math.max(0, toCentavos(options.valorMultaReais ?? 0))
     );
+    const pagoNaDataDoEncerramento = Math.max(0, Number(res.valor_pago_centavos || 0));
+    const devolucaoPendenteCent = Math.max(0, pagoNaDataDoEncerramento - multaCent);
+    const multaPendenteCent = Math.max(0, multaCent - pagoNaDataDoEncerramento);
+    const statusFinanceiro =
+      devolucaoPendenteCent > 0
+        ? 'DEVOLUCAO_PENDENTE'
+        : multaPendenteCent > 0
+          ? pagoNaDataDoEncerramento > 0 ? 'PARCIAL' : 'PENDENTE'
+          : 'QUITADA';
 
     const ts = store.serverTimestampValue();
     await tx.updateDoc('reservas', res.id, {
       status_reserva: targetStatus,
       regra_cancelamento_aplicada: cleanText(options.regra, 80),
       valor_multa_retida_centavos: multaCent,
+      valor_devolucao_pendente_centavos: devolucaoPendenteCent,
       motivo_cancelamento: cleanText(options.motivo, 300),
-      saldo_pendente_centavos: 0,
+      saldo_pendente_centavos: multaPendenteCent,
+      status_financeiro: statusFinanceiro,
       updatedAt: ts,
     });
 
@@ -1081,10 +1098,7 @@ async function encerrarReservaComEstado(
 
     if (canFinanceParcelas) {
       for (const prc of parcelasList) {
-        if (
-          prc.status_parcela === 'PENDENTE' ||
-          prc.status_parcela === 'ATRASADA'
-        ) {
+        if (prc.status_parcela !== 'CANCELADA') {
           await tx.updateDoc('parcelas', String(prc.id), {
             status_parcela: 'CANCELADA',
             updatedAt: ts,
@@ -1093,14 +1107,21 @@ async function encerrarReservaComEstado(
       }
     }
 
-    if (exc && freedSeats > 0) {
-      await tx.updateDoc('excursoes', exc.id, {
-        assentos_reservados_count: Math.max(
-          0,
-          Number(exc.assentos_reservados_count || 0) - freedSeats
-        ),
-        updatedAt: ts,
-      });
+    if (exc) {
+      const releasedLegalCount = freshRps.filter((rp) => rp.status === 'ATIVO' && rp.conta_capacidade_legal !== false).length;
+      const excursionPatch: Record<string, unknown> = { updatedAt: ts };
+      if (freedSeats > 0) excursionPatch.assentos_reservados_count = Math.max(0, Number(exc.assentos_reservados_count || 0) - freedSeats);
+      if (Number.isSafeInteger(Number(exc.passageiros_capacidade_legal_reservados))) {
+        excursionPatch.passageiros_capacidade_legal_reservados = Math.max(0, Number(exc.passageiros_capacidade_legal_reservados) - releasedLegalCount);
+      }
+      if (Array.isArray(exc.passageiros_reservados_ids)) {
+        const releasedIds = new Set(freshRps.filter((rp) => rp.status === 'ATIVO').map((rp) => rp.id_passageiro));
+        excursionPatch.passageiros_reservados_ids = exc.passageiros_reservados_ids.filter((id) => !releasedIds.has(id));
+      }
+      if (Object.keys(excursionPatch).length > 1) {
+        excursionPatch.revision_reservas = Number(exc.revision_reservas || 0) + 1;
+        await tx.updateDoc('excursoes', exc.id, excursionPatch);
+      }
     }
 
     await appendAuditRecord(store, tx, actor, {
@@ -1147,9 +1168,7 @@ export async function expirarPreReservasVencidas(
   store: OdysseyStore
 ): Promise<Record<string, unknown>> {
   await requireAuthenticatedActor(store, 'reservas:escrever');
-  const reservas = await store.listDocs<ReservaDoc>('reservas', {
-    limitCount: 1000,
-  });
+  const reservas = await store.listDocsAll<ReservaDoc>('reservas');
   const nowIso = store.nowIso();
   const vencidas = reservas.filter(
     (r) =>
@@ -1181,13 +1200,12 @@ export async function listarListaEspera(
 ): Promise<Array<Record<string, unknown>>> {
   await requireAuthenticatedActor(store, 'reservas:ler');
   const [itens, clientes] = await Promise.all([
-    store.listDocs<ListaEsperaDoc>('lista_espera', {
+    store.listDocsAll<ListaEsperaDoc>('lista_espera', {
       ...(id_excursao
         ? { filters: [{ field: 'id_excursao', op: '==', value: id_excursao }] }
         : {}),
-      limitCount: 300,
     }),
-    store.listDocs<Record<string, unknown>>('clientes', { limitCount: 500 }),
+    store.listDocsAll<Record<string, unknown>>('clientes'),
   ]);
   const cliMap = new Map(clientes.map((c) => [String(c.id), c]));
   return itens
@@ -1207,9 +1225,8 @@ export async function adicionarListaEspera(
   payload: AdicionarListaEsperaPayload
 ): Promise<Record<string, unknown>> {
   const { actor } = await requireAuthenticatedActor(store, 'reservas:escrever');
-  const existing = await store.listDocs<ListaEsperaDoc>('lista_espera', {
+  const existing = await store.listDocsAll<ListaEsperaDoc>('lista_espera', {
     filters: [{ field: 'id_excursao', op: '==', value: payload.id_excursao }],
-    limitCount: 200,
   });
   const id = generateId('esp');
   const ts = store.serverTimestampValue();

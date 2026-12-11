@@ -1,5 +1,5 @@
+import { calculateExcursionEconomics } from '../../lib/odyssey/excursionEconomics';
 import {
-  calcPercentCentavos,
   fromCentavos,
   roundPercent,
   toCentavos,
@@ -11,6 +11,7 @@ import {
   datasSeSobrepoem,
   generateId,
   nextSequentialCode,
+  sha256Hex,
 } from './helpers';
 import {
   OdysseyServiceError,
@@ -69,6 +70,9 @@ export interface ExcursaoDoc {
   qtd_assentos_fisicos_passageiros?: number;
   qtd_assentos_bloqueados?: number;
   assentos_reservados_count?: number;
+  passageiros_capacidade_legal_reservados?: number;
+  passageiros_reservados_ids?: string[];
+  revision_reservas?: number;
   qtd_minima_viabilidade?: number;
   qtd_base_planejada?: number;
   cidades_roteiro?: ExcursaoCidadeRoteiro[];
@@ -79,9 +83,49 @@ export interface ExcursaoDoc {
   descricao_comercial?: string;
   regras_cancelamento?: string;
   chave_idempotencia?: string;
+  fingerprint_idempotencia?: string;
   status: string;
   createdAt?: string;
   updatedAt?: string;
+}
+
+function isIsoDate(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const [year, month, day] = value.split('-').map(Number);
+  const date = new Date(Date.UTC(year, month - 1, day));
+  return (
+    date.getUTCFullYear() === year &&
+    date.getUTCMonth() === month - 1 &&
+    date.getUTCDate() === day
+  );
+}
+
+function stableSerialize(value: unknown): string {
+  if (Array.isArray(value)) {
+    return `[${value.map((item) => stableSerialize(item)).join(',')}]`;
+  }
+  if (value && typeof value === 'object') {
+    const entries = Object.entries(value as Record<string, unknown>)
+      .filter(([, item]) => item !== undefined)
+      .sort(([a], [b]) => a.localeCompare(b));
+    return `{${entries.map(([key, item]) => `${JSON.stringify(key)}:${stableSerialize(item)}`).join(',')}}`;
+  }
+  return JSON.stringify(value) ?? 'null';
+}
+
+function assertMatchingIdempotencyFingerprint(
+  existing: ExcursaoDoc,
+  fingerprint: string
+): void {
+  if (
+    existing.fingerprint_idempotencia &&
+    existing.fingerprint_idempotencia !== fingerprint
+  ) {
+    throw new OdysseyServiceError(
+      'IDEMPOTENCIA_CONFLITO',
+      'A chave de idempotência já foi utilizada com dados diferentes.'
+    );
+  }
 }
 
 function sanitizeCidadesRoteiro(
@@ -154,6 +198,8 @@ interface ReservaPassageiroDoc {
   id_ponto_embarque?: string;
   categoria_tarifa?: string;
   ocupa_assento?: boolean;
+  conta_capacidade_legal?: boolean;
+  gera_custo_variavel?: boolean;
   crianca_colo?: boolean;
   valor_individual_centavos?: number;
   embarcou_ida?: boolean;
@@ -178,6 +224,9 @@ interface CustoDoc {
   valor_unitario_previsto_centavos?: number;
   fator_quantidade?: number;
   valor_realizado_centavos?: number;
+  valor_contratado_centavos?: number;
+  etapa_custo?: 'PREVISTO' | 'CONTRATADO' | 'INCORRIDO';
+  data_contratacao?: string;
   data_contratacao_prevista?: string;
   data_vencimento_prevista?: string;
   observacoes?: string;
@@ -270,6 +319,7 @@ export function computeOcupacaoLive(
     (rp) => rp.ocupa_assento === false || rp.crianca_colo === true
   ).length;
   const passageirosTotaisAtivos = activePax.length;
+  const passageirosCapacidadeLegal = activePax.filter((rp) => rp.conta_capacidade_legal !== false).length;
   const passageirosConfirmados = activePax.filter((rp) =>
     confirmedResIds.has(rp.id_reserva)
   ).length;
@@ -285,7 +335,7 @@ export function computeOcupacaoLive(
   const vagasLegaisDisponiveis = Math.max(
     0,
     Number(exc.capacidade_legal_passageiros || totalFisicos) -
-      passageirosTotaisAtivos
+      passageirosCapacidadeLegal
   );
   const vagasDisponiveis = Math.min(
     vagasAssentoDisponiveis,
@@ -293,7 +343,7 @@ export function computeOcupacaoLive(
   );
   const baseCapacidade = Math.max(1, Number(exc.capacidade_legal_passageiros || totalFisicos || 1));
   const taxaOcupacao = roundPercent(
-    (passageirosTotaisAtivos / baseCapacidade) * 100,
+    (passageirosCapacidadeLegal / baseCapacidade) * 100,
     1
   );
 
@@ -380,43 +430,103 @@ export async function buildPainelFinanceiroExcursaoData(
   reservas: ReservaDoc[]
 ): Promise<PainelFinanceiroExcursaoResponse> {
   const activeCustos = custos.filter((c) => c.status !== 'CANCELADO' && c.status !== 'INATIVO');
-  let custoFixoPrevCent = 0;
-  let custoVarUnitCent = 0;
-  for (const c of activeCustos) {
-    if (c.tipo_custo === 'FIXO') {
-      custoFixoPrevCent += Number(c.valor_centavos || 0);
-    } else {
-      custoVarUnitCent += Number(
-        c.valor_unitario_previsto_centavos ?? c.valor_centavos ?? 0
-      );
-    }
-  }
-
-  const basePlanejada = Math.max(1, Number(exc.qtd_base_planejada ?? exc.capacidade_legal_passageiros ?? 1));
+  // A meta mínima de viabilidade é a base econômica do orçamento; a base planejada
+  // continua sendo referência operacional e não deve baratear o preço inicial.
+  const basePlanejada = Math.max(1, Number(exc.qtd_minima_viabilidade ?? exc.qtd_base_planejada ?? 1));
   const paxOcup = ocupacao.passageiros_totais_ativos;
-  const orcMetaCent = custoFixoPrevCent + custoVarUnitCent * basePlanejada;
-  const orcOcupCent = custoFixoPrevCent + custoVarUnitCent * paxOcup;
+  const economicsCosts = activeCustos.map((c) => ({
+    tipo_custo: c.tipo_custo === 'FIXO' ? 'FIXO' as const : 'VARIAVEL_PASSAGEIRO' as const,
+    categoria: c.categoria,
+    grupo_categoria: c.grupo_categoria,
+    fator_quantidade: c.fator_quantidade,
+    status: c.status,
+    valor_centavos: c.valor_centavos,
+    valor_unitario_previsto_centavos: c.valor_unitario_previsto_centavos,
+    combustivel_incluso: c.combustivel_incluso,
+  }));
+  const activeReservationIds = new Set(reservas.filter((r) => !['CANCELADA', 'EXPIRADA', 'NO_SHOW'].includes(r.status_reserva)).map((r) => r.id));
+  const reservationPassengers = await store.listDocsAll<ReservaPassageiroDoc>('reserva_passageiros', {
+    filters: [{ field: 'id_excursao', op: '==', value: exc.id }],
+  });
+  const activeReservationPassengers = reservationPassengers.filter((rp) => rp.status === 'ATIVO' && activeReservationIds.has(rp.id_reserva));
+  const hasPassengerBreakdown = activeReservationPassengers.length > 0;
+  const peopleGeneratingVariableCost = hasPassengerBreakdown ? activeReservationPassengers.filter((rp) => rp.gera_custo_variavel !== false).length : paxOcup;
+  const payingPassengers = hasPassengerBreakdown ? activeReservationPassengers.filter((rp) => rp.valor_individual_centavos === undefined || Number(rp.valor_individual_centavos) > 0).length : paxOcup;
+  const seatOccupants = hasPassengerBreakdown ? activeReservationPassengers.filter((rp) => rp.ocupa_assento !== false && rp.crianca_colo !== true).length : ocupacao.assentos_ocupados;
+  const legalPassengers = hasPassengerBreakdown ? activeReservationPassengers.filter((rp) => rp.conta_capacidade_legal !== false).length : ocupacao.passageiros_totais_ativos;
+  const courtesyPassengers = Math.max(0, paxOcup - payingPassengers);
+  const passengerRevenueCent = hasPassengerBreakdown
+    ? activeReservationPassengers.reduce((sum, rp) => sum + Number(rp.valor_individual_centavos ?? Number(exc.preco_venda_padrao_centavos || 0)), 0)
+    : Number(exc.preco_venda_padrao_centavos || 0) * payingPassengers;
+  const economics = calculateExcursionEconomics({
+    custos: economicsCosts,
+    passageiros_base: basePlanejada,
+    passageiros_cenario: paxOcup,
+    pessoas_custo_base: basePlanejada,
+    pessoas_custo_cenario: peopleGeneratingVariableCost,
+    pagantes_cenario: payingPassengers,
+    receita_cenario_centavos: passengerRevenueCent,
+    capacidade: Math.max(1, Number(exc.capacidade_legal_passageiros || 1)),
+    preco_passageiro_centavos: Number(exc.preco_venda_padrao_centavos || 0),
+  });
+  const custoFixoPrevCent = economics.custo_fixo_centavos;
+  const custoVarUnitCent = economics.custo_variavel_unitario_centavos;
+  const orcMetaCent = economics.custo_total_base_centavos;
+  const orcOcupCent = economics.custo_total_cenario_centavos;
 
   const activeDespesas = despesas.filter((d) => d.status_pagamento !== 'CANCELADA');
   const despIncorridasCent = activeDespesas.reduce(
     (sum, d) => sum + Number(d.valor_real_centavos || 0),
     0
   );
-  // Uma despesa vinculada substitui o realizado manual do custo planejado.
-  // Custos sem despesa vinculada usam valor_realizado_centavos como fonte do realizado.
-  const custosComDespesaVinculada = new Set(
-    activeDespesas
-      .map((d) => String(d.id_custo_planejado || ''))
-      .filter(Boolean)
-  );
-  const custosRealizadosSemDespesaCent = activeCustos.reduce(
-    (sum, c) =>
-      sum +
-      (custosComDespesaVinculada.has(c.id)
-        ? 0
-        : Number(c.valor_realizado_centavos || 0)),
-    0
-  );
+  const despesasPorCusto = new Map<string, number>();
+  let despesasIndependentesCent = 0;
+  for (const despesa of activeDespesas) {
+    const linkedCostId = String(despesa.id_custo_planejado || '');
+    if (!linkedCostId) {
+      despesasIndependentesCent += Number(despesa.valor_real_centavos || 0);
+      continue;
+    }
+    despesasPorCusto.set(
+      linkedCostId,
+      (despesasPorCusto.get(linkedCostId) || 0) + Number(despesa.valor_real_centavos || 0)
+    );
+  }
+  const custosComDespesaVinculada = new Set(despesasPorCusto.keys());
+  const custosSemDespesaVinculada = activeCustos.filter((c) => !custosComDespesaVinculada.has(c.id));
+  const etapaEfetiva = (c: CustoDoc) =>
+    c.etapa_custo || (Number(c.valor_realizado_centavos || 0) > 0 ? 'INCORRIDO' : 'PREVISTO');
+  const custoPlanejadoNoCenario = (c: CustoDoc) =>
+    c.tipo_custo === 'FIXO'
+      ? Number(c.valor_centavos || 0)
+      : Math.round(Number(c.valor_unitario_previsto_centavos ?? c.valor_centavos ?? 0) * Number(c.fator_quantidade ?? 1) * paxOcup);
+  const custosEtapaPrevistosCent = custosSemDespesaVinculada
+    .filter((c) => etapaEfetiva(c) === 'PREVISTO')
+    .reduce((s, c) => s + custoPlanejadoNoCenario(c), 0);
+  const custosEtapaContratadosCent = custosSemDespesaVinculada
+    .filter((c) => etapaEfetiva(c) === 'CONTRATADO')
+    .reduce((s, c) => s + Number(c.valor_contratado_centavos ?? custoPlanejadoNoCenario(c)), 0);
+  const custosEtapaIncorridosCent = despIncorridasCent + custosSemDespesaVinculada
+    .filter((c) => etapaEfetiva(c) === 'INCORRIDO')
+    .reduce((s, c) => s + Number(c.valor_realizado_centavos ?? custoPlanejadoNoCenario(c)), 0);
+  let ajusteEtapasCent = despesasIndependentesCent;
+  for (const custo of activeCustos) {
+    const planned = custoPlanejadoNoCenario(custo);
+    const linkedActual = despesasPorCusto.get(custo.id);
+    const stage = etapaEfetiva(custo);
+    const replacement = linkedActual !== undefined
+      ? linkedActual
+      : stage === 'CONTRATADO'
+        ? Number(custo.valor_contratado_centavos ?? planned)
+        : stage === 'INCORRIDO'
+          ? Number(custo.valor_realizado_centavos ?? planned)
+          : planned;
+    ajusteEtapasCent += replacement - planned;
+  }
+  const custosEmProjecaoCent = Math.max(0, orcOcupCent + ajusteEtapasCent);
+  const custosRealizadosSemDespesaCent = custosSemDespesaVinculada
+    .filter((c) => etapaEfetiva(c) === 'INCORRIDO')
+    .reduce((sum, c) => sum + Number(c.valor_realizado_centavos ?? custoPlanejadoNoCenario(c)), 0);
   const custosRealizadosCent = despIncorridasCent + custosRealizadosSemDespesaCent;
   const despPagasCent = activeDespesas.reduce(
     (sum, d) => sum + Number(d.valor_pago_centavos || 0),
@@ -424,16 +534,12 @@ export async function buildPainelFinanceiroExcursaoData(
   );
   const despPendCent = Math.max(0, despIncorridasCent - despPagasCent);
 
-  const custoFinalProjCent = Math.max(orcOcupCent, custosRealizadosCent);
+  const custoFinalProjCent = custosEmProjecaoCent;
   const custoPorPaxCent =
     paxOcup > 0 ? Math.round(custoFinalProjCent / paxOcup) : 0;
 
-  const margemContribUnitCent =
-    Number(exc.preco_venda_padrao_centavos || 0) - custoVarUnitCent;
-  const pontoEquilibrioQtd: number | 'INVIAVEL' =
-    margemContribUnitCent > 0
-      ? Math.ceil(custoFixoPrevCent / margemContribUnitCent)
-      : 'INVIAVEL';
+  const margemContribUnitCent = economics.margem_contribuicao_unitaria_centavos;
+  const pontoEquilibrioQtd = economics.ponto_equilibrio_passageiros;
 
   const resConfirmadas = reservas.filter((r) =>
     ['CONFIRMADA', 'CONCLUIDA'].includes(r.status_reserva)
@@ -466,7 +572,7 @@ export async function buildPainelFinanceiroExcursaoData(
   const allPags =
     resIds.size > 0
       ? (
-          await store.listDocs<PagamentoDoc>('pagamentos', { limitCount: 1000 })
+          await store.listDocsAll<PagamentoDoc>('pagamentos')
         ).filter((p) => p.tipo_origem === 'RESERVA' && resIds.has(p.id_origem))
       : [];
 
@@ -475,9 +581,7 @@ export async function buildPainelFinanceiroExcursaoData(
   );
   const allEstornos =
     validPags.length > 0
-      ? await store.listDocs<EstornoDoc>('estornos_pagamentos', {
-          limitCount: 500,
-        })
+      ? await store.listDocsAll<EstornoDoc>('estornos_pagamentos')
       : [];
   const pagIdSet = new Set(validPags.map((p) => p.id));
   const estornosRel = allEstornos.filter((e) => pagIdSet.has(e.id_pagamento));
@@ -535,6 +639,14 @@ export async function buildPainelFinanceiroExcursaoData(
     valorLiqCaixaCent + valorALiquidarCent - despPagasCent - despPendCent;
 
   return {
+    passageiros_ocupam_assento: seatOccupants,
+    passageiros_capacidade_legal: legalPassengers,
+    passageiros_com_custo_variavel: peopleGeneratingVariableCost,
+    passageiros_pagantes: payingPassengers,
+    cortesias_e_gratuitos: courtesyPassengers,
+    custos_etapa_previsto: fromCentavos(custosEtapaPrevistosCent),
+    custos_etapa_contratado: fromCentavos(custosEtapaContratadosCent),
+    custos_etapa_incorridos: fromCentavos(custosEtapaIncorridosCent),
     custo_fixo_previsto: fromCentavos(custoFixoPrevCent),
     custo_variavel_unitario: fromCentavos(custoVarUnitCent),
     orcamento_atualizado_meta: fromCentavos(orcMetaCent),
@@ -574,13 +686,13 @@ export async function listarExcursoes(
   await requireAuthenticatedActor(store, 'excursoes:ler');
   const [excursoes, veiculos, assentos, reservas, resPax, embarques, pontos] =
     await Promise.all([
-      store.listDocs<ExcursaoDoc>('excursoes', { limitCount: 400 }),
-      store.listDocs<VeiculoRegistro>('veiculos', { limitCount: 300 }),
-      store.listDocs<AssentoDoc>('assentos', { limitCount: 3000 }),
-      store.listDocs<ReservaDoc>('reservas', { limitCount: 1500 }),
-      store.listDocs<ReservaPassageiroDoc>('reserva_passageiros', { limitCount: 2500 }),
-      store.listDocs<Record<string, unknown>>('embarques', { limitCount: 1000 }),
-      store.listDocs<PontoEmbarqueRegistro>('pontos_embarque', { limitCount: 300 }),
+      store.listDocsAll<ExcursaoDoc>('excursoes'),
+      store.listDocsAll<VeiculoRegistro>('veiculos'),
+      store.listDocsAll<AssentoDoc>('assentos'),
+      store.listDocsAll<ReservaDoc>('reservas'),
+      store.listDocsAll<ReservaPassageiroDoc>('reserva_passageiros'),
+      store.listDocsAll<Record<string, unknown>>('embarques'),
+      store.listDocsAll<PontoEmbarqueRegistro>('pontos_embarque'),
     ]);
 
   const veiculoMap = new Map(veiculos.map((v) => [v.id, v]));
@@ -679,49 +791,40 @@ export async function detalharExcursao(
     exc.id_veiculo
       ? store.getDoc<VeiculoRegistro>('veiculos', exc.id_veiculo)
       : Promise.resolve(null),
-    store.listDocs<AssentoDoc>('assentos', {
+    store.listDocsAll<AssentoDoc>('assentos', {
       filters: [{ field: 'id_excursao', op: '==', value: id_excursao }],
-      limitCount: 300,
     }),
-    store.listDocs<Record<string, unknown>>('excursao_roteiro', {
+    store.listDocsAll<Record<string, unknown>>('excursao_roteiro', {
       filters: [{ field: 'id_excursao', op: '==', value: id_excursao }],
-      limitCount: 200,
     }),
-    store.listDocs<Record<string, unknown>>('excursao_servicos', {
+    store.listDocsAll<Record<string, unknown>>('excursao_servicos', {
       filters: [{ field: 'id_excursao', op: '==', value: id_excursao }],
-      limitCount: 200,
     }),
-    store.listDocs<Record<string, unknown>>('embarques', {
+    store.listDocsAll<Record<string, unknown>>('embarques', {
       filters: [{ field: 'id_excursao', op: '==', value: id_excursao }],
-      limitCount: 100,
     }),
-    store.listDocs<PontoEmbarqueRegistro>('pontos_embarque', { limitCount: 300 }),
-    store.listDocs<ReservaDoc>('reservas', {
+    store.listDocsAll<PontoEmbarqueRegistro>('pontos_embarque'),
+    store.listDocsAll<ReservaDoc>('reservas', {
       filters: [{ field: 'id_excursao', op: '==', value: id_excursao }],
-      limitCount: 500,
     }),
-    store.listDocs<ReservaPassageiroDoc>('reserva_passageiros', {
+    store.listDocsAll<ReservaPassageiroDoc>('reserva_passageiros', {
       filters: [{ field: 'id_excursao', op: '==', value: id_excursao }],
-      limitCount: 1000,
     }),
-    store.listDocs<Record<string, unknown>>('clientes', { limitCount: 500 }),
-    store.listDocs<Record<string, unknown>>('passageiros', { limitCount: 500 }),
+    store.listDocsAll<Record<string, unknown>>('clientes'),
+    store.listDocsAll<Record<string, unknown>>('passageiros'),
     canFinance || canSim
-      ? store.listDocs<CustoDoc>('custos', {
+      ? store.listDocsAll<CustoDoc>('custos', {
           filters: [{ field: 'id_excursao', op: '==', value: id_excursao }],
-          limitCount: 200,
         })
       : Promise.resolve([] as CustoDoc[]),
     canFinance
-      ? store.listDocs<DespesaDoc>('despesas', {
+      ? store.listDocsAll<DespesaDoc>('despesas', {
           filters: [{ field: 'id_excursao', op: '==', value: id_excursao }],
-          limitCount: 300,
         })
       : Promise.resolve([] as DespesaDoc[]),
     canSim
-      ? store.listDocs<Record<string, unknown>>('simulacoes_ocupacao', {
+      ? store.listDocsAll<Record<string, unknown>>('simulacoes_ocupacao', {
           filters: [{ field: 'id_excursao', op: '==', value: id_excursao }],
-          limitCount: 100,
         })
       : Promise.resolve([] as Array<Record<string, unknown>>),
   ]);
@@ -913,6 +1016,38 @@ export async function criarExcursao(
   const destino = cleanText(payload.destino, 160);
   const dataSaida = cleanText(payload.data_saida, 24);
   const dataRetorno = cleanText(payload.data_retorno || dataSaida, 24);
+  if (!isIsoDate(dataSaida) || !isIsoDate(dataRetorno)) {
+    throw new OdysseyServiceError(
+      'VALIDACAO_DATA',
+      'Informe datas válidas no formato AAAA-MM-DD.'
+    );
+  }
+  if (
+    payload.data_limite_quitacao &&
+    !isIsoDate(cleanText(payload.data_limite_quitacao, 24))
+  ) {
+    throw new OdysseyServiceError(
+      'VALIDACAO_DATA',
+      'A data limite de quitação é inválida.'
+    );
+  }
+  const sinalMinimoPercentual = Number(payload.sinal_minimo_percentual ?? 30);
+  if (
+    !Number.isFinite(sinalMinimoPercentual) ||
+    sinalMinimoPercentual < 0 ||
+    sinalMinimoPercentual > 100
+  ) {
+    throw new OdysseyServiceError(
+      'VALIDACAO_SINAL',
+      'O percentual de sinal deve ficar entre 0 e 100.'
+    );
+  }
+  if ((payload.cidades_roteiro?.length || 0) > 25) {
+    throw new OdysseyServiceError(
+      'VALIDACAO_ROTEIRO',
+      'A excursão aceita no máximo 25 cidades no roteiro.'
+    );
+  }
   if (!titulo || !destino || !dataSaida || !payload.id_veiculo) {
     throw new OdysseyServiceError(
       'VALIDACAO_OBRIGATORIA',
@@ -926,26 +1061,24 @@ export async function criarExcursao(
     );
   }
 
-  if (payload.chave_idempotencia) {
-    const dup = await store.listDocs<ExcursaoDoc>('excursoes', {
-      filters: [
-        {
-          field: 'chave_idempotencia',
-          op: '==',
-          value: payload.chave_idempotencia,
-        },
-      ],
-      limitCount: 2,
-    });
-    if (dup[0]) {
-      const det = await detalharExcursao(store, dup[0].id);
-      return { ...det, idempotente: true };
+  const chaveIdempotencia = cleanText(payload.chave_idempotencia, 160);
+  const fingerprintIdempotencia = chaveIdempotencia
+    ? await sha256Hex(stableSerialize(payload))
+    : '';
+  const excId = chaveIdempotencia
+    ? `exc_${await sha256Hex(chaveIdempotencia)}`
+    : generateId('exc');
+  if (chaveIdempotencia) {
+    const duplicate = await store.getDoc<ExcursaoDoc>('excursoes', excId);
+    if (duplicate) {
+      assertMatchingIdempotencyFingerprint(duplicate, fingerprintIdempotencia);
+      const detail = await detalharExcursao(store, excId);
+      return { ...detail, idempotente: true };
     }
   }
 
-  const allExcursoes = await store.listDocs<ExcursaoDoc>('excursoes', {
+  const allExcursoes = await store.listDocsAll<ExcursaoDoc>('excursoes', {
     filters: [{ field: 'id_veiculo', op: '==', value: payload.id_veiculo }],
-    limitCount: 200,
   });
 
   for (const other of allExcursoes) {
@@ -965,7 +1098,71 @@ export async function criarExcursao(
     }
   }
 
+  if (!Number.isFinite(Number(payload.preco_venda_padrao))) {
+    throw new OdysseyServiceError('VALIDACAO_PRECO', 'Informe um preço de venda válido.');
+  }
+  if (
+    (payload.embarques?.length || 0) > 100 ||
+    (payload.roteiro?.length || 0) > 100 ||
+    (payload.servicos?.length || 0) > 100
+  ) {
+    throw new OdysseyServiceError(
+      'LIMITE_DOCUMENTOS',
+      'Cada grupo de itens auxiliares aceita no máximo 100 registros por criação.'
+    );
+  }
+  for (const item of payload.embarques || []) {
+    if (item.excluir || !cleanText(item.id_ponto_embarque, 128)) continue;
+    const ordem = Number(item.ordem_parada ?? 1);
+    const tolerancia = Number(item.tolerancia_minutos ?? 10);
+    if (
+      !Number.isInteger(ordem) ||
+      ordem < 1 ||
+      ordem > 100 ||
+      !Number.isInteger(tolerancia) ||
+      tolerancia < 0
+    ) {
+      throw new OdysseyServiceError(
+        'VALIDACAO_EMBARQUE',
+        'Revise a ordem e a tolerância dos pontos de embarque.'
+      );
+    }
+  }
+  for (const item of payload.roteiro || []) {
+    if (item.excluir) continue;
+    const dia = Number(item.dia_numero ?? 1);
+    const ordem = Number(item.ordem_no_dia ?? 1);
+    const tituloItem = cleanText(item.titulo_atividade ?? item.titulo_dia ?? 'Atividade', 180);
+    if (
+      !Number.isInteger(dia) ||
+      dia < 1 ||
+      dia > 60 ||
+      !Number.isInteger(ordem) ||
+      ordem < 1 ||
+      !tituloItem
+    ) {
+      throw new OdysseyServiceError(
+        'VALIDACAO_ROTEIRO',
+        'Revise o dia, a ordem e o título dos itens do roteiro.'
+      );
+    }
+  }
+  for (const item of payload.servicos || []) {
+    if (item.excluir) continue;
+    const valor = Number(item.valor_opcional_referencia ?? item.valor_adicional ?? 0);
+    const ordem = Number(item.ordem_exibicao ?? 1);
+    const nome = cleanText(item.nome_item ?? item.nome_servico ?? 'Serviço', 180);
+    if (!Number.isFinite(valor) || valor < 0 || !Number.isInteger(ordem) || ordem < 1 || !nome) {
+      throw new OdysseyServiceError(
+        'VALIDACAO_SERVICO',
+        'Revise o nome, a ordem e o valor dos serviços da excursão.'
+      );
+    }
+  }
   const precoCentavos = toCentavos(payload.preco_venda_padrao);
+  if (!Number.isSafeInteger(precoCentavos)) {
+    throw new OdysseyServiceError('VALIDACAO_PRECO', 'O preço de venda excede o limite seguro.');
+  }
   if (precoCentavos < 0) {
     throw new OdysseyServiceError(
       'VALIDACAO_PRECO',
@@ -973,8 +1170,16 @@ export async function criarExcursao(
     );
   }
 
-  const excId = generateId('exc');
+  let idempotente = false;
   await store.runTransaction(async (tx) => {
+    if (chaveIdempotencia) {
+      const duplicate = await tx.getDoc<ExcursaoDoc>('excursoes', excId);
+      if (duplicate) {
+        assertMatchingIdempotencyFingerprint(duplicate, fingerprintIdempotencia);
+        idempotente = true;
+        return;
+      }
+    }
     const veiculo = await tx.getDoc<VeiculoRegistro>('veiculos', payload.id_veiculo);
     if (!veiculo) {
       throw new OdysseyServiceError('NAO_ENCONTRADO', 'Veículo não encontrado.');
@@ -985,12 +1190,70 @@ export async function criarExcursao(
         `O veículo ${veiculo.nome_identificacao} está com status ${veiculo.status}.`
       );
     }
+    type VehicleAllocation = { id_excursao: string; data_saida: string; data_retorno: string; status: string };
+    const vehicleWithAllocations = veiculo as VeiculoRegistro & {
+      excursao_alocacoes?: VehicleAllocation[];
+      revision_alocacao?: number;
+    };
+    const vehicleAllocations: VehicleAllocation[] = Array.isArray(vehicleWithAllocations.excursao_alocacoes)
+      ? vehicleWithAllocations.excursao_alocacoes
+      : allExcursoes.map((other) => ({
+          id_excursao: other.id,
+          data_saida: other.data_saida,
+          data_retorno: other.data_retorno || other.data_saida,
+          status: other.status,
+        }));
+    for (const other of vehicleAllocations) {
+      if (['CANCELADA', 'CONCLUIDA'].includes(other.status)) continue;
+      if (datasSeSobrepoem(dataSaida, dataRetorno, other.data_saida, other.data_retorno || other.data_saida)) {
+        throw new OdysseyServiceError('CONFLITO_VEICULO', `O veículo já está alocado na excursão ${other.id_excursao} no mesmo período.`);
+      }
+    }
 
-    const capLegal = Math.min(
-      Math.max(1, Math.trunc(Number(payload.capacidade_legal_passageiros ?? veiculo.capacidade_legal_passageiros))),
-      200
+    const capacidadeLegalVeiculo = Number(veiculo.capacidade_legal_passageiros);
+    const qtdFisicos = Number(veiculo.qtd_assentos_fisicos_passageiros);
+    const limiteOperacional = Math.min(capacidadeLegalVeiculo, qtdFisicos);
+    const capLegal = Number(payload.capacidade_legal_passageiros ?? limiteOperacional);
+    const qtdBasePlanejada = Number(payload.qtd_base_planejada ?? capLegal);
+    const qtdMinimaViabilidade = Number(
+      payload.qtd_minima_viabilidade ?? payload.qtd_base_planejada ?? capLegal
     );
-    const qtdFisicos = Math.max(1, Math.trunc(Number(veiculo.qtd_assentos_fisicos_passageiros || capLegal)));
+    if (
+      !Number.isSafeInteger(capacidadeLegalVeiculo) ||
+      capacidadeLegalVeiculo < 1 ||
+      !Number.isSafeInteger(qtdFisicos) ||
+      qtdFisicos < 1 ||
+      !Number.isSafeInteger(limiteOperacional) ||
+      limiteOperacional < 1 ||
+      !Number.isSafeInteger(capLegal) ||
+      capLegal < 1 ||
+      capLegal > limiteOperacional ||
+      !Number.isSafeInteger(qtdBasePlanejada) ||
+      qtdBasePlanejada < 1 ||
+      qtdBasePlanejada > limiteOperacional ||
+      !Number.isSafeInteger(qtdMinimaViabilidade) ||
+      qtdMinimaViabilidade < 1 ||
+      qtdMinimaViabilidade > limiteOperacional
+    ) {
+      throw new OdysseyServiceError(
+        'VALIDACAO_CAPACIDADE',
+        'Capacidade legal, meta mínima e base planejada devem respeitar simultaneamente a capacidade legal e os assentos físicos do veículo.'
+      );
+    }
+    const quantidadeAuxiliar =
+      (payload.embarques?.filter((item) => !item.excluir && cleanText(item.id_ponto_embarque, 128)).length || 0) +
+      (payload.roteiro?.filter((item) => !item.excluir).length || 0) +
+      (payload.servicos?.filter((item) => !item.excluir).length || 0);
+    const quantidadeAuditoriasAuxiliares =
+      Number((payload.embarques || []).some((item) => !item.excluir)) +
+      Number((payload.roteiro || []).some((item) => !item.excluir)) +
+      Number((payload.servicos || []).some((item) => !item.excluir));
+    if (4 + qtdFisicos + quantidadeAuxiliar + quantidadeAuditoriasAuxiliares > 500) {
+      throw new OdysseyServiceError(
+        'LIMITE_DOCUMENTOS',
+        'A criação da excursão excede o limite seguro de gravações do Firestore.'
+      );
+    }
     const { dias, noites } = calcularDiasNoites(dataSaida, dataRetorno);
 
     const codigo =
@@ -1027,19 +1290,29 @@ export async function criarExcursao(
       qtd_assentos_fisicos_passageiros: qtdFisicos,
       qtd_assentos_bloqueados: 0,
       assentos_reservados_count: 0,
-      qtd_minima_viabilidade: Math.max(
-        1,
-        Math.trunc(Number(payload.qtd_minima_viabilidade ?? payload.qtd_base_planejada ?? capLegal))
-      ),
-      qtd_base_planejada: Math.max(1, Math.trunc(Number(payload.qtd_base_planejada || capLegal))),
+      qtd_minima_viabilidade: qtdMinimaViabilidade,
+      qtd_base_planejada: qtdBasePlanejada,
       cidades_roteiro: sanitizeCidadesRoteiro(payload.cidades_roteiro),
       preco_venda_padrao_centavos: precoCentavos,
-      sinal_minimo_percentual: Number(payload.sinal_minimo_percentual ?? 30),
+      sinal_minimo_percentual: sinalMinimoPercentual,
       data_limite_quitacao: cleanText(payload.data_limite_quitacao, 24),
-      chave_idempotencia: cleanText(payload.chave_idempotencia, 160),
+      chave_idempotencia: chaveIdempotencia,
+      ...(fingerprintIdempotencia ? { fingerprint_idempotencia: fingerprintIdempotencia } : {}),
       status: payload.status || 'ABERTA',
     };
 
+    await tx.updateDoc('veiculos', veiculo.id, {
+      excursao_alocacoes: [
+        ...vehicleAllocations.filter(
+          (item) =>
+            item.id_excursao !== excId &&
+            !['CANCELADA', 'CONCLUIDA'].includes(item.status)
+        ),
+        { id_excursao: excId, data_saida: dataSaida, data_retorno: dataRetorno, status: excDoc.status },
+      ],
+      revision_alocacao: Number(vehicleWithAllocations.revision_alocacao || 0) + 1,
+      updatedAt: ts,
+    });
     await tx.setDoc('excursoes', excId, {
       ...excDoc,
       createdAt: ts,
@@ -1077,6 +1350,81 @@ export async function criarExcursao(
       });
     }
 
+
+    // Itens auxiliares são gravados na mesma transação da excursão.
+    const embarquesSalvos: Array<Record<string, unknown>> = [];
+    for (const raw of payload.embarques || []) {
+      if (raw.excluir || !cleanText(raw.id_ponto_embarque, 128)) continue;
+      const id = raw.id ? String(raw.id) : generateId('emb');
+      const docData = {
+        id, id_excursao: excId,
+        id_ponto_embarque: cleanText(raw.id_ponto_embarque, 128),
+        ordem: Math.max(1, Math.trunc(Number(raw.ordem_parada ?? 1))),
+        horario_previsto: cleanText(raw.horario_embarque ?? '', 24),
+        tolerancia_minutos: Math.max(0, Math.trunc(Number(raw.tolerancia_minutos ?? 10))),
+        observacoes: cleanText(raw.orientacao_local ?? '', 500),
+        status: cleanText(raw.status || 'ATIVO', 30), updatedAt: ts,
+      };
+      await tx.setDoc('embarques', id, docData);
+      embarquesSalvos.push(docData);
+    }
+
+    const roteiroSalvo: Array<Record<string, unknown>> = [];
+    for (const raw of payload.roteiro || []) {
+      if (raw.excluir) continue;
+      const id = raw.id ? String(raw.id) : generateId('rot');
+      const docData = {
+        id, id_excursao: excId,
+        dia_numero: Math.max(1, Math.trunc(Number(raw.dia_numero || 1))),
+        titulo_dia: cleanText(raw.titulo_atividade ?? raw.titulo_dia ?? 'Atividade', 180),
+        descricao_atividades: cleanText(raw.descricao_detalhada ?? raw.descricao_atividades ?? '', 2000),
+        horario_referencia: cleanText(raw.hora_inicio ?? raw.horario_referencia ?? '', 40),
+        data_atividade: cleanText(raw.data_atividade, 24),
+        hora_inicio: cleanText(raw.hora_inicio, 16),
+        hora_fim: cleanText(raw.hora_fim, 16),
+        ordem_no_dia: Math.max(1, Math.trunc(Number(raw.ordem_no_dia || 1))),
+        tipo_bloco: cleanText(raw.tipo_bloco || 'PASSEIO', 40),
+        local_ou_estabelecimento: cleanText(raw.local_ou_estabelecimento, 200),
+        orientacoes_passageiros: cleanText(raw.orientacoes_passageiros, 1000),
+        status: cleanText(raw.status || 'ATIVO', 30), updatedAt: ts,
+      };
+      await tx.setDoc('excursao_roteiro', id, docData);
+      roteiroSalvo.push(docData);
+    }
+
+    const servicosSalvos: Array<Record<string, unknown>> = [];
+    for (const raw of payload.servicos || []) {
+      if (raw.excluir) continue;
+      const id = raw.id ? String(raw.id) : generateId('srv');
+      const idCatalogo = cleanText(raw.id_servico_catalogo, 128);
+      const docData: Record<string, unknown> = {
+        id, id_excursao: excId,
+        ...(idCatalogo ? { id_servico_catalogo: idCatalogo } : {}),
+        categoria_servico: cleanText(raw.categoria_servico || 'GERAL', 60),
+        nome_servico: cleanText(raw.nome_item ?? raw.nome_servico ?? 'Serviço', 180),
+        incluso: Boolean(raw.esta_incluido ?? raw.incluso ?? true),
+        valor_adicional_centavos: toCentavos(raw.valor_opcional_referencia ?? raw.valor_adicional ?? 0),
+        ordem_exibicao: Math.max(1, Math.trunc(Number(raw.ordem_exibicao || 1))),
+        observacoes: cleanText(raw.observacoes, 500),
+        status: cleanText(raw.status || 'ATIVO', 30), updatedAt: ts,
+      };
+      await tx.setDoc('excursao_servicos', id, docData);
+      servicosSalvos.push(docData);
+    }
+
+    if (embarquesSalvos.length) await appendAuditRecord(store, tx, actor, {
+      acao: 'SALVAR_EMBARQUES_EXCURSAO', aba_entidade: 'EMBARQUES',
+      id_entidade: excId, motivo: `${embarquesSalvos.length} embarques salvos`,
+    });
+    if (roteiroSalvo.length) await appendAuditRecord(store, tx, actor, {
+      acao: 'SALVAR_ROTEIRO_EXCURSAO', aba_entidade: 'EXCURSAO_ROTEIRO',
+      id_entidade: excId, motivo: `${roteiroSalvo.length} itens salvos`,
+    });
+    if (servicosSalvos.length) await appendAuditRecord(store, tx, actor, {
+      acao: 'SALVAR_SERVICOS_EXCURSAO', aba_entidade: 'EXCURSAO_SERVICOS',
+      id_entidade: excId, motivo: `${servicosSalvos.length} serviços atualizados`,
+    });
+
     await appendAuditRecord(store, tx, actor, {
       acao: 'CRIAR_EXCURSAO',
       aba_entidade: 'EXCURSOES',
@@ -1086,26 +1434,9 @@ export async function criarExcursao(
     });
   });
 
-  if (Array.isArray(payload.embarques) && payload.embarques.length > 0) {
-    await salvarEmbarquesExcursao(store, {
-      id_excursao: excId,
-      itens: payload.embarques as Array<Record<string, unknown>>,
-    });
-  }
-  if (Array.isArray(payload.roteiro) && payload.roteiro.length > 0) {
-    await salvarRoteiroExcursao(store, {
-      id_excursao: excId,
-      itens: payload.roteiro,
-    });
-  }
-  if (Array.isArray(payload.servicos) && payload.servicos.length > 0) {
-    await salvarServicosExcursao(store, {
-      id_excursao: excId,
-      itens: payload.servicos,
-    });
-  }
 
-  return detalharExcursao(store, excId);
+  const detail = await detalharExcursao(store, excId);
+  return idempotente ? { ...detail, idempotente: true } : detail;
 }
 
 export async function atualizarExcursao(
@@ -1129,10 +1460,26 @@ export async function atualizarExcursao(
     payload.data_retorno || existing.data_retorno || nextSaida,
     24
   );
+  if (!isIsoDate(nextSaida) || !isIsoDate(nextRetorno)) {
+    throw new OdysseyServiceError(
+      'VALIDACAO_DATA',
+      'Informe datas válidas no formato AAAA-MM-DD.'
+    );
+  }
   if (nextRetorno < nextSaida) {
     throw new OdysseyServiceError(
       'VALIDACAO_DATA',
       'A data de retorno não pode ser anterior à data de saída.'
+    );
+  }
+  const nextDataLimiteQuitacao = cleanText(
+    payload.data_limite_quitacao ?? existing.data_limite_quitacao,
+    24
+  );
+  if (nextDataLimiteQuitacao && !isIsoDate(nextDataLimiteQuitacao)) {
+    throw new OdysseyServiceError(
+      'VALIDACAO_DATA',
+      'A data limite de quitação é inválida.'
     );
   }
 
@@ -1140,12 +1487,63 @@ export async function atualizarExcursao(
     payload.id_veiculo || existing.id_veiculo,
     128
   );
+  if (targetVeiculoId !== existing.id_veiculo) {
+    throw new OdysseyServiceError(
+      'TROCA_VEICULO_NAO_SUPORTADA',
+      'A excursão já possui mapa de assentos vinculado ao veículo original. Para evitar inconsistência de reservas e assentos, não é permitido trocar o veículo após a criação.'
+    );
+  }
+  const veiculoAtual = await store.getDoc<VeiculoRegistro>('veiculos', targetVeiculoId);
+  if (!veiculoAtual || veiculoAtual.status !== 'ATIVO') {
+    throw new OdysseyServiceError(
+      'VEICULO_INDISPONIVEL',
+      'O veículo vinculado à excursão não existe ou não está ativo.'
+    );
+  }
+  const capacidadeLegalVeiculo = Number(veiculoAtual.capacidade_legal_passageiros);
+  const qtdFisicosVeiculo = Number(veiculoAtual.qtd_assentos_fisicos_passageiros);
+  const limiteOperacional = Math.min(capacidadeLegalVeiculo, qtdFisicosVeiculo);
+  const capacidadeValidada = Number(
+    payload.capacidade_legal_passageiros ?? existing.capacidade_legal_passageiros
+  );
+  const basePlanejadaValidada = Number(
+    payload.qtd_base_planejada ?? existing.qtd_base_planejada ?? capacidadeValidada
+  );
+  const metaMinimaValidada = Number(
+    payload.qtd_minima_viabilidade ??
+      payload.qtd_base_planejada ??
+      existing.qtd_minima_viabilidade ??
+      existing.qtd_base_planejada ??
+      capacidadeValidada
+  );
+  if (
+    !Number.isSafeInteger(capacidadeLegalVeiculo) ||
+    capacidadeLegalVeiculo < 1 ||
+    !Number.isSafeInteger(qtdFisicosVeiculo) ||
+    qtdFisicosVeiculo < 1 ||
+    !Number.isSafeInteger(limiteOperacional) ||
+    limiteOperacional < 1 ||
+    !Number.isSafeInteger(capacidadeValidada) ||
+    capacidadeValidada < 1 ||
+    capacidadeValidada > limiteOperacional ||
+    !Number.isSafeInteger(basePlanejadaValidada) ||
+    basePlanejadaValidada < 1 ||
+    basePlanejadaValidada > limiteOperacional ||
+    !Number.isSafeInteger(metaMinimaValidada) ||
+    metaMinimaValidada < 1 ||
+    metaMinimaValidada > limiteOperacional
+  ) {
+    throw new OdysseyServiceError(
+      'VALIDACAO_CAPACIDADE',
+      'Capacidade legal, meta mínima e base planejada devem respeitar simultaneamente a capacidade legal e os assentos físicos do veículo.'
+    );
+  }
+  let vehicleConflicts: ExcursaoDoc[] = [];
   if (targetVeiculoId) {
-    const conflicts = await store.listDocs<ExcursaoDoc>('excursoes', {
+    vehicleConflicts = await store.listDocsAll<ExcursaoDoc>('excursoes', {
       filters: [{ field: 'id_veiculo', op: '==', value: targetVeiculoId }],
-      limitCount: 200,
     });
-    for (const other of conflicts) {
+    for (const other of vehicleConflicts) {
       if (other.id === existing.id) continue;
       if (['CANCELADA', 'CONCLUIDA'].includes(other.status)) continue;
       if (
@@ -1197,30 +1595,9 @@ export async function atualizarExcursao(
       payload.observacoes_regras_especificas ?? existing.observacoes_regras_especificas,
       2000
     ),
-    capacidade_legal_passageiros: Math.max(
-      1,
-      Math.trunc(
-        Number(payload.capacidade_legal_passageiros ?? existing.capacidade_legal_passageiros)
-      )
-    ),
-    qtd_base_planejada: Math.max(
-      1,
-      Math.trunc(
-        Number(payload.qtd_base_planejada ?? existing.qtd_base_planejada ?? existing.capacidade_legal_passageiros)
-      )
-    ),
-    qtd_minima_viabilidade: Math.max(
-      1,
-      Math.trunc(
-        Number(
-          payload.qtd_minima_viabilidade ??
-            payload.qtd_base_planejada ??
-            existing.qtd_minima_viabilidade ??
-            existing.qtd_base_planejada ??
-            existing.capacidade_legal_passageiros
-        )
-      )
-    ),
+    capacidade_legal_passageiros: capacidadeValidada,
+    qtd_base_planejada: basePlanejadaValidada,
+    qtd_minima_viabilidade: metaMinimaValidada,
     ...(payload.cidades_roteiro !== undefined
       ? { cidades_roteiro: sanitizeCidadesRoteiro(payload.cidades_roteiro) }
       : {}),
@@ -1230,15 +1607,36 @@ export async function atualizarExcursao(
         : existing.preco_venda_padrao_centavos,
     sinal_minimo_percentual:
       payload.sinal_minimo_percentual ?? existing.sinal_minimo_percentual ?? 30,
-    data_limite_quitacao: cleanText(
-      payload.data_limite_quitacao ?? existing.data_limite_quitacao,
-      24
-    ),
+    data_limite_quitacao: nextDataLimiteQuitacao,
     status: payload.status || existing.status,
     updatedAt: store.serverTimestampValue(),
   };
 
-  await store.updateDoc('excursoes', existing.id, patch);
+  await store.runTransaction(async (tx) => {
+    const freshExc = await tx.getDoc<ExcursaoDoc>('excursoes', existing.id);
+    if (!freshExc) throw new OdysseyServiceError('NAO_ENCONTRADO', 'Excursão não encontrada.');
+    const vehicle = await tx.getDoc<VeiculoRegistro & { excursao_alocacoes?: Array<{ id_excursao: string; data_saida: string; data_retorno: string; status: string }>; revision_alocacao?: number }>('veiculos', targetVeiculoId);
+    if (!vehicle || vehicle.status !== 'ATIVO') throw new OdysseyServiceError('VEICULO_INDISPONIVEL', 'O veículo vinculado não existe ou não está ativo.');
+    const allocations = Array.isArray(vehicle.excursao_alocacoes)
+      ? vehicle.excursao_alocacoes
+      : vehicleConflicts.map((other) => ({ id_excursao: other.id, data_saida: other.data_saida, data_retorno: other.data_retorno || other.data_saida, status: other.status }));
+    for (const other of allocations) {
+      if (other.id_excursao === existing.id || ['CANCELADA', 'CONCLUIDA'].includes(other.status)) continue;
+      if (datasSeSobrepoem(nextSaida, nextRetorno, other.data_saida, other.data_retorno || other.data_saida)) {
+        throw new OdysseyServiceError('CONFLITO_VEICULO', 'Veículo já alocado em ' + other.id_excursao + ' no período selecionado.');
+      }
+    }
+    const ts = store.serverTimestampValue();
+    await tx.updateDoc('excursoes', existing.id, { ...patch, updatedAt: ts });
+    await tx.updateDoc('veiculos', vehicle.id, {
+      excursao_alocacoes: [
+        ...allocations.filter((item) => item.id_excursao !== existing.id),
+        { id_excursao: existing.id, data_saida: nextSaida, data_retorno: nextRetorno, status: String(patch.status || existing.status) },
+      ],
+      revision_alocacao: Number(vehicle.revision_alocacao || 0) + 1,
+      updatedAt: ts,
+    });
+  });
 
   if (Array.isArray(payload.embarques)) {
     await salvarEmbarquesExcursao(store, {
@@ -1272,9 +1670,21 @@ export async function atualizarStatusExcursao(
   if (!exc) {
     throw new OdysseyServiceError('NAO_ENCONTRADO', 'Excursão não encontrada.');
   }
-  await store.updateDoc('excursoes', exc.id, {
-    status: payload.novo_status,
-    updatedAt: store.serverTimestampValue(),
+  await store.runTransaction(async (tx) => {
+    const freshExc = await tx.getDoc<ExcursaoDoc>('excursoes', exc.id);
+    if (!freshExc) throw new OdysseyServiceError('NAO_ENCONTRADO', 'Excursão não encontrada.');
+    const vehicle = freshExc.id_veiculo
+      ? await tx.getDoc<VeiculoRegistro & { excursao_alocacoes?: Array<Record<string, unknown>>; revision_alocacao?: number }>('veiculos', freshExc.id_veiculo)
+      : null;
+    const ts = store.serverTimestampValue();
+    await tx.updateDoc('excursoes', freshExc.id, { status: payload.novo_status, updatedAt: ts });
+    if (vehicle && Array.isArray(vehicle.excursao_alocacoes)) {
+      await tx.updateDoc('veiculos', vehicle.id, {
+        excursao_alocacoes: vehicle.excursao_alocacoes.map((a) => String(a.id_excursao) === freshExc.id ? { ...a, status: payload.novo_status } : a),
+        revision_alocacao: Number(vehicle.revision_alocacao || 0) + 1,
+        updatedAt: ts,
+      });
+    }
   });
   await appendAuditRecord(store, null, actor, {
     acao: 'ALTERAR_STATUS_EXCURSAO',
@@ -1306,19 +1716,29 @@ export async function cancelarExcursao(
   }
 
   const [reservas, despesas] = await Promise.all([
-    store.listDocs<ReservaDoc>('reservas', {
+    store.listDocsAll<ReservaDoc>('reservas', {
       filters: [{ field: 'id_excursao', op: '==', value: exc.id }],
-      limitCount: 500,
     }),
-    store.listDocs<DespesaDoc>('despesas', {
+    store.listDocsAll<DespesaDoc>('despesas', {
       filters: [{ field: 'id_excursao', op: '==', value: exc.id }],
-      limitCount: 300,
     }),
   ]);
 
-  await store.updateDoc('excursoes', exc.id, {
-    status: 'CANCELADA',
-    updatedAt: store.serverTimestampValue(),
+  await store.runTransaction(async (tx) => {
+    const freshExc = await tx.getDoc<ExcursaoDoc>('excursoes', exc.id);
+    if (!freshExc) throw new OdysseyServiceError('NAO_ENCONTRADO', 'Excursão não encontrada.');
+    const vehicle = freshExc.id_veiculo
+      ? await tx.getDoc<VeiculoRegistro & { excursao_alocacoes?: Array<Record<string, unknown>>; revision_alocacao?: number }>('veiculos', freshExc.id_veiculo)
+      : null;
+    const ts = store.serverTimestampValue();
+    await tx.updateDoc('excursoes', freshExc.id, { status: 'CANCELADA', updatedAt: ts });
+    if (vehicle && Array.isArray(vehicle.excursao_alocacoes)) {
+      await tx.updateDoc('veiculos', vehicle.id, {
+        excursao_alocacoes: vehicle.excursao_alocacoes.map((a) => String(a.id_excursao) === freshExc.id ? { ...a, status: 'CANCELADA' } : a),
+        revision_alocacao: Number(vehicle.revision_alocacao || 0) + 1,
+        updatedAt: ts,
+      });
+    }
   });
 
   await appendAuditRecord(store, null, actor, {
@@ -1542,6 +1962,22 @@ export async function salvarCustoExcursao(
     throw new OdysseyServiceError('NAO_ENCONTRADO', 'Excursão não encontrada.');
   }
 
+  if (
+    typeof payload.valor_unitario_previsto !== 'number' ||
+    !Number.isFinite(payload.valor_unitario_previsto) ||
+    payload.valor_unitario_previsto < 0
+  ) {
+    throw new OdysseyServiceError(
+      'VALIDACAO_CUSTO',
+      'O valor unitário previsto deve ser um número válido maior ou igual a zero.'
+    );
+  }
+  if (!['FIXO', 'VARIAVEL_PASSAGEIRO'].includes(payload.tipo_custo)) {
+    throw new OdysseyServiceError(
+      'VALIDACAO_CUSTO',
+      'Tipo de custo inválido.'
+    );
+  }
   const unitCent = toCentavos(payload.valor_unitario_previsto);
   if (unitCent < 0) {
     throw new OdysseyServiceError(
@@ -1550,31 +1986,98 @@ export async function salvarCustoExcursao(
     );
   }
   const grupo = cleanText(payload.grupo_categoria || 'OUTROS', 40).toUpperCase();
+  const gruposPermitidos = ['TRANSPORTE', 'MOTORISTA_EQUIPE', 'PERNOITE_ALIMENTACAO_EQUIPE', 'OUTROS'];
+  if (!gruposPermitidos.includes(grupo)) {
+    throw new OdysseyServiceError('CATEGORIA_CUSTO_INVALIDA', 'Grupo de custo inválido. Selecione uma categoria padronizada.');
+  }
+  const fornecedorId = cleanText(payload.id_fornecedor, 128);
+  if (fornecedorId) {
+    const fornecedor = await store.getDoc<Record<string, unknown>>('fornecedores', fornecedorId);
+    if (!fornecedor || fornecedor.ativo === false || fornecedor.status === 'INATIVO' || fornecedor.status === 'BLOQUEADO') {
+      throw new OdysseyServiceError('FORNECEDOR_CUSTO_INVALIDO', 'O fornecedor vinculado não existe ou está inativo.');
+    }
+  }
   const qtdPessoas =
     payload.qtd_pessoas !== undefined && payload.qtd_pessoas !== null
-      ? Math.max(1, Math.trunc(Number(payload.qtd_pessoas)))
+      ? Number(payload.qtd_pessoas)
       : undefined;
   const qtdNoites =
     payload.qtd_noites !== undefined && payload.qtd_noites !== null
-      ? Math.max(1, Math.trunc(Number(payload.qtd_noites)))
+      ? Number(payload.qtd_noites)
       : undefined;
+  if (
+    (qtdPessoas !== undefined && (!Number.isSafeInteger(qtdPessoas) || qtdPessoas < 1)) ||
+    (qtdNoites !== undefined && (!Number.isSafeInteger(qtdNoites) || qtdNoites < 1))
+  ) {
+    throw new OdysseyServiceError(
+      'VALIDACAO_CUSTO',
+      'Quantidade de pessoas e noites deve ser um inteiro maior que zero.'
+    );
+  }
   const fator =
     grupo === 'PERNOITE_ALIMENTACAO_EQUIPE' &&
     qtdPessoas !== undefined &&
     qtdNoites !== undefined
       ? qtdPessoas * qtdNoites
-      : Math.max(0.01, Number(payload.fator_quantidade ?? 1));
+      : Number(payload.fator_quantidade ?? 1);
+  if (!Number.isFinite(fator) || fator <= 0 || !Number.isSafeInteger(Math.round(unitCent * fator))) {
+    throw new OdysseyServiceError(
+      'VALIDACAO_CUSTO',
+      'O fator de quantidade do custo deve ser positivo e gerar um total válido.'
+    );
+  }
   const totalCent = Math.round(unitCent * fator);
+  if (
+    payload.valor_realizado !== undefined &&
+    payload.valor_realizado !== null &&
+    (typeof payload.valor_realizado !== 'number' ||
+      !Number.isFinite(payload.valor_realizado) ||
+      payload.valor_realizado < 0)
+  ) {
+    throw new OdysseyServiceError(
+      'VALIDACAO_CUSTO',
+      'O valor realizado deve ser um número válido maior ou igual a zero.'
+    );
+  }
   const realizadoCent =
     payload.valor_realizado !== undefined && payload.valor_realizado !== null
-      ? Math.max(0, toCentavos(payload.valor_realizado))
+      ? toCentavos(payload.valor_realizado)
       : 0;
 
   const id = payload.id ? cleanText(payload.id, 128) : generateId('cst');
+  if (!id) {
+    throw new OdysseyServiceError('VALIDACAO_CUSTO', 'Identificador do custo inválido.');
+  }
+  let existingCost: CustoDoc | null = null;
+  if (payload.id) {
+    existingCost = await store.getDoc<CustoDoc>('custos', id);
+    if (!existingCost || existingCost.id_excursao !== exc.id) {
+      throw new OdysseyServiceError(
+        'CUSTO_NAO_PERTENCE_EXCURSAO',
+        'O custo informado não pertence a esta excursão.'
+      );
+    }
+  }
+  const stageOrder = { PREVISTO: 0, CONTRATADO: 1, INCORRIDO: 2 } as const;
+  const legacyExistingStage = existingCost
+    ? (existingCost.etapa_custo || (Number(existingCost.valor_realizado_centavos || 0) > 0 ? 'INCORRIDO' : 'PREVISTO'))
+    : undefined;
+  const nextStage = payload.etapa_custo || legacyExistingStage || (realizadoCent > 0 ? 'INCORRIDO' : 'PREVISTO');
+  if (nextStage !== 'INCORRIDO' && realizadoCent > 0) {
+    throw new OdysseyServiceError('ETAPA_CUSTO_INCOMPATIVEL', 'Valor realizado só pode ser informado na etapa INCORRIDO.');
+  }
+  if (!(nextStage in stageOrder)) throw new OdysseyServiceError('ETAPA_CUSTO_INVALIDA', 'Etapa do custo inválida.');
+  if (existingCost?.etapa_custo && stageOrder[nextStage] < stageOrder[existingCost.etapa_custo]) {
+    throw new OdysseyServiceError('TRANSICAO_CUSTO_INVALIDA', 'A etapa do custo não pode retroceder. Faça um ajuste auditado.');
+  }
+  const contractedCent = payload.valor_contratado !== undefined ? toCentavos(payload.valor_contratado) : existingCost?.valor_contratado_centavos;
+  if (contractedCent !== undefined && (!Number.isSafeInteger(contractedCent) || contractedCent < 0)) throw new OdysseyServiceError('VALOR_CONTRATADO_INVALIDO', 'Valor contratado inválido.');
+  if (nextStage === 'CONTRATADO' && contractedCent === undefined) throw new OdysseyServiceError('VALOR_CONTRATADO_OBRIGATORIO', 'Informe o valor contratado ao avançar o custo.');
+  const realizedFinalCent = nextStage === 'INCORRIDO' && payload.valor_realizado == null ? (existingCost?.valor_realizado_centavos ?? contractedCent ?? totalCent) : realizadoCent;
   const docData: CustoDoc = {
     id,
     id_excursao: exc.id,
-    id_fornecedor: cleanText(payload.id_fornecedor, 128),
+    id_fornecedor: fornecedorId,
     grupo_categoria: grupo,
     ...(payload.combustivel_incluso !== undefined
       ? { combustivel_incluso: Boolean(payload.combustivel_incluso) }
@@ -1589,7 +2092,10 @@ export async function salvarCustoExcursao(
     valor_centavos: totalCent,
     valor_unitario_previsto_centavos: unitCent,
     fator_quantidade: fator,
-    valor_realizado_centavos: realizadoCent,
+    valor_realizado_centavos: realizedFinalCent,
+    valor_contratado_centavos: contractedCent,
+    etapa_custo: nextStage,
+    data_contratacao: cleanText(payload.data_contratacao || existingCost?.data_contratacao, 24),
     data_contratacao_prevista: cleanText(payload.data_contratacao_prevista, 24),
     data_vencimento_prevista: cleanText(payload.data_vencimento_prevista, 24),
     observacoes: cleanText(payload.observacoes, 1000),
@@ -1612,7 +2118,9 @@ export async function salvarCustoExcursao(
       ...docData,
       valor_unitario_previsto: fromCentavos(unitCent),
       valor_total_previsto: fromCentavos(totalCent),
-      valor_realizado: fromCentavos(realizadoCent),
+      valor_realizado: fromCentavos(realizedFinalCent),
+      valor_contratado: contractedCent === undefined ? undefined : fromCentavos(contractedCent),
+      etapa_custo: nextStage,
     },
   };
 }
@@ -1627,49 +2135,96 @@ export async function criarSimulacaoOcupacao(
     throw new OdysseyServiceError('NAO_ENCONTRADO', 'Excursão não encontrada.');
   }
 
-  const pax = Math.max(0, Math.trunc(Number(payload.ocupacao_simulada_qtd)));
+  if (
+    !Number.isSafeInteger(payload.ocupacao_simulada_qtd) ||
+    payload.ocupacao_simulada_qtd < 0
+  ) {
+    throw new OdysseyServiceError(
+      'VALIDACAO_SIMULACAO',
+      'A ocupação simulada deve ser um número inteiro não negativo.'
+    );
+  }
+  if (
+    !Number.isFinite(payload.preco_simulado_passageiro) ||
+    payload.preco_simulado_passageiro < 0
+  ) {
+    throw new OdysseyServiceError(
+      'VALIDACAO_SIMULACAO',
+      'O preço simulado por passageiro deve ser maior ou igual a zero.'
+    );
+  }
+  for (const [field, value] of [
+    ['custo_fixo_referencia', payload.custo_fixo_referencia],
+    ['custo_variavel_unitario_referencia', payload.custo_variavel_unitario_referencia],
+  ] as const) {
+    if (value !== undefined && (!Number.isFinite(value) || value < 0)) {
+      throw new OdysseyServiceError(
+        'VALIDACAO_SIMULACAO',
+        `O campo ${field} deve ser maior ou igual a zero.`
+      );
+    }
+  }
+
+  const pax = payload.ocupacao_simulada_qtd;
   const precoCent = toCentavos(payload.preco_simulado_passageiro);
   let fixoCent =
     payload.custo_fixo_referencia !== undefined
       ? toCentavos(payload.custo_fixo_referencia)
-      : 0;
+      : undefined;
   let varUnitCent =
     payload.custo_variavel_unitario_referencia !== undefined
       ? toCentavos(payload.custo_variavel_unitario_referencia)
-      : 0;
+      : undefined;
 
-  if (
-    payload.custo_fixo_referencia === undefined ||
-    payload.custo_variavel_unitario_referencia === undefined
-  ) {
-    const custos = await store.listDocs<CustoDoc>('custos', {
+  if (fixoCent === undefined || varUnitCent === undefined) {
+    const custos = await store.listDocsAll<CustoDoc>('custos', {
       filters: [{ field: 'id_excursao', op: '==', value: exc.id }],
-      limitCount: 200,
     });
-    const active = custos.filter((c) => c.status !== 'CANCELADO' && c.status !== 'INATIVO');
-    if (payload.custo_fixo_referencia === undefined) {
-      fixoCent = active
-        .filter((c) => c.tipo_custo === 'FIXO')
-        .reduce((s, c) => s + Number(c.valor_centavos || 0), 0);
-    }
-    if (payload.custo_variavel_unitario_referencia === undefined) {
-      varUnitCent = active
-        .filter((c) => c.tipo_custo !== 'FIXO')
-        .reduce(
-          (s, c) =>
-            s + Number(c.valor_unitario_previsto_centavos ?? c.valor_centavos ?? 0),
-          0
-        );
-    }
+    const basePlanejada = Math.max(
+      1,
+      Number(exc.qtd_minima_viabilidade ?? exc.qtd_base_planejada ?? 1)
+    );
+    const calculatedCosts = calculateExcursionEconomics({
+      custos: custos.map((cost) => ({
+        tipo_custo: cost.tipo_custo === 'FIXO' ? 'FIXO' as const : 'VARIAVEL_PASSAGEIRO' as const,
+        categoria: cost.categoria,
+        grupo_categoria: cost.grupo_categoria,
+        status: cost.status,
+        valor_centavos: cost.valor_centavos,
+        valor_unitario_previsto_centavos: cost.valor_unitario_previsto_centavos,
+        fator_quantidade: cost.fator_quantidade,
+        combustivel_incluso: cost.combustivel_incluso,
+      })),
+      passageiros_base: basePlanejada,
+      passageiros_cenario: pax,
+      capacidade: Math.max(1, Number(exc.capacidade_legal_passageiros || 1)),
+      preco_passageiro_centavos: precoCent,
+    });
+    fixoCent ??= calculatedCosts.custo_fixo_centavos;
+    varUnitCent ??= calculatedCosts.custo_variavel_unitario_centavos;
   }
 
-  const receitaEstCent = pax * precoCent;
-  const custoEstCent = fixoCent + pax * varUnitCent;
-  const lucroEstCent = receitaEstCent - custoEstCent;
-  const margemUnitCent = precoCent - varUnitCent;
-  const pontoEquilibrio =
-    margemUnitCent > 0 ? Math.ceil(fixoCent / margemUnitCent) : 0;
+  const resolvedFixoCent = fixoCent ?? 0;
+  const resolvedVarUnitCent = varUnitCent ?? 0;
+
   const cap = Math.max(1, exc.capacidade_legal_passageiros);
+  const simulationEconomics = calculateExcursionEconomics({
+    custos: [
+      { tipo_custo: 'FIXO', valor_centavos: resolvedFixoCent },
+      { tipo_custo: 'VARIAVEL_PASSAGEIRO', valor_unitario_previsto_centavos: resolvedVarUnitCent },
+    ],
+    passageiros_base: Math.max(1, Number(exc.qtd_minima_viabilidade ?? exc.qtd_base_planejada ?? 1)),
+    passageiros_cenario: pax,
+    capacidade: cap,
+    preco_passageiro_centavos: precoCent,
+  });
+  const receitaEstCent = simulationEconomics.receita_cenario_centavos;
+  const custoEstCent = simulationEconomics.custo_total_cenario_centavos;
+  const lucroEstCent = simulationEconomics.resultado_cenario_centavos;
+  const pontoEquilibrio =
+    simulationEconomics.ponto_equilibrio_passageiros === 'INVIAVEL'
+      ? 0
+      : simulationEconomics.ponto_equilibrio_passageiros;
   const taxaOcup = roundPercent((pax / cap) * 100, 1);
 
   const id = generateId('sim');
@@ -1680,8 +2235,8 @@ export async function criarSimulacaoOcupacao(
     taxa_ocupacao_pct: taxaOcup,
     passageiros_pagantes: pax,
     preco_medio_centavos: precoCent,
-    custo_fixo_referencia_centavos: fixoCent,
-    custo_variavel_unitario_centavos: varUnitCent,
+    custo_fixo_referencia_centavos: resolvedFixoCent,
+    custo_variavel_unitario_centavos: resolvedVarUnitCent,
     cenario_selecionado: Boolean(payload.cenario_selecionado),
     receita_estimada_centavos: receitaEstCent,
     custo_estimado_centavos: custoEstCent,
@@ -1699,9 +2254,6 @@ export async function criarSimulacaoOcupacao(
     motivo: `${exc.codigo_excursao} - ${simDoc.nome_simulacao}`,
     dados_depois: simDoc,
   });
-
-  // Referencia utilitário para evitar lint unused se não usado acima
-  void calcPercentCentavos;
 
   return {
     simulacao: {

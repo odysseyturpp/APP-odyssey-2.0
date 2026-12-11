@@ -14,7 +14,7 @@ import {
   buildExcursionWhatsAppMessage,
   buildWhatsAppShareUrl,
 } from '../src/lib/odyssey/whatsappMessage';
-import { InMemoryFirestoreStore } from '../src/services/firebase/storeAdapter';
+import { InMemoryFirestoreStore, type OdysseyStoreTransaction } from '../src/services/firebase/storeAdapter';
 import {
   OdysseyClient,
   OdysseyServiceError,
@@ -56,6 +56,24 @@ async function expectErrorCode(
   throw new Error(`Esperava erro "${expectedCode}" em "${context}", mas resolveu com sucesso.`);
 }
 
+class FailingAuxiliaryWriteStore extends InMemoryFirestoreStore {
+  async runTransaction<T>(
+    fn: (tx: OdysseyStoreTransaction) => Promise<T>
+  ): Promise<T> {
+    return super.runTransaction((tx) =>
+      fn({
+        ...tx,
+        setDoc: async (collectionName, id, data) => {
+          if (collectionName === 'excursao_servicos') {
+            throw new Error('Falha simulada ao gravar serviço auxiliar.');
+          }
+          await tx.setDoc(collectionName, id, data);
+        },
+      })
+    );
+  }
+}
+
 async function runTests(): Promise<void> {
   const passed: string[] = [];
   const test = async (name: string, fn: () => Promise<void>) => {
@@ -65,6 +83,44 @@ async function runTests(): Promise<void> {
   };
 
   console.log('=== Suíte de Domínio Firebase · Odyssey Tur ===');
+
+  await test('Validação de datas, sinal e itens auxiliares da excursão', async () => {
+    const store = new InMemoryFirestoreStore({
+      uid: 'uid-master-excursion-validation',
+      email: 'odysseyturpp@gmail.com',
+      emailVerified: true,
+    });
+    const client = new OdysseyClient(store);
+    await client.getMe();
+    const base = {
+      titulo: 'Excursão de validação',
+      destino: 'Destino de Teste',
+      data_saida: '2026-10-10',
+      data_retorno: '2026-10-11',
+      id_veiculo: 'veiculo-nao-consultado',
+      qtd_base_planejada: 10,
+      preco_venda_padrao: 100,
+    };
+
+    await expectErrorCode(
+      () => client.criarExcursao({ ...base, data_saida: '2026-02-30' }),
+      'VALIDACAO_DATA',
+      'Data inexistente é rejeitada'
+    );
+    await expectErrorCode(
+      () => client.criarExcursao({ ...base, sinal_minimo_percentual: 101 }),
+      'VALIDACAO_SINAL',
+      'Percentual de sinal acima de 100 é rejeitado'
+    );
+    await expectErrorCode(
+      () => client.criarExcursao({
+        ...base,
+        servicos: [{ nome_item: 'Serviço inválido', valor_opcional_referencia: -1 }],
+      }),
+      'VALIDACAO_SERVICO',
+      'Valor negativo de serviço auxiliar é rejeitado'
+    );
+  });
 
   await test('Matemática financeira exata em centavos inteiros', async () => {
     assertEqual(toCentavos(100.1) + toCentavos(200.2), 30030, '0.1 + 0.2 sem erro de ponto flutuante');
@@ -77,7 +133,21 @@ async function runTests(): Promise<void> {
     assertEqual(calcPercentCentavos(10000, 30), 3000, 'percentual exato em centavos');
   });
 
-  await test('Bootstrap técnico e acesso unificado para todos os usuários ativos', async () => {
+  await test('Paginação completa de consultas acima do limite de 500 registros', async () => {
+    const store = new InMemoryFirestoreStore();
+    for (let i = 0; i < 1125; i++) {
+      await store.setDoc('registros_paginados', 'registro_' + String(i).padStart(4, '0'), {
+        grupo: i % 2 === 0 ? 'EXCURSAO_A' : 'EXCURSAO_B',
+        indice: i,
+      });
+    }
+    const rows = await store.listDocsAll<{ id: string; grupo: string }>('registros_paginados', {
+      filters: [{ field: 'grupo', op: '==', value: 'EXCURSAO_A' }],
+    });
+    assertEqual(rows.length, 563, 'Todas as páginas filtradas são recuperadas sem truncamento');
+  });
+
+  await test('Bootstrap técnico e acesso integral aos sócios autorizados', async () => {
     const store = new InMemoryFirestoreStore({
       uid: 'uid-master-1',
       email: 'odysseyturpp@gmail.com',
@@ -99,25 +169,29 @@ async function runTests(): Promise<void> {
       perfil: 'OPERACIONAL',
       status: 'ATIVO',
     });
-    assertEqual(normalizedOwner.perfil, 'ADMINISTRADOR', 'Perfil legado normalizado para acesso completo');
+    assertEqual(normalizedOwner.perfil, 'ADMINISTRADOR', 'UI apresenta acesso integral ao proprietário');
+    const ownerStored = await store.getDoc<{ perfil: string }>('usuarios', me.usuario!.id);
+    assertEqual(ownerStored?.perfil, 'PROPRIETARIO_MASTER', 'Banco preserva identidade proprietária');
 
-    // Criar operador de atendimento e financeiro
+    // Criar sócios com acesso integral
     const opUser = await client.salvarUsuario({
       username: 'atendente_op',
       nome_completo: 'Atendente Operacional',
       email: 'operacional@odysseytur.com.br',
-      perfil: 'OPERACIONAL',
+      perfil: 'SOCIO',
       status: 'ATIVO',
     });
     const finUser = await client.salvarUsuario({
       username: 'analista_fin',
       nome_completo: 'Analista Financeiro',
       email: 'financeiro@odysseytur.com.br',
-      perfil: 'FINANCEIRO',
+      perfil: 'SOCIO',
       status: 'ATIVO',
     });
-    assertEqual(opUser.perfil, 'ADMINISTRADOR', 'Usuário criado com acesso completo');
-    assertEqual(finUser.perfil, 'ADMINISTRADOR', 'Segundo usuário criado com acesso completo');
+    assertEqual(opUser.perfil, 'ADMINISTRADOR', 'UI apresenta acesso integral ao sócio');
+    assertEqual(finUser.perfil, 'ADMINISTRADOR', 'UI apresenta acesso integral ao segundo sócio');
+    const partnerStored = await store.getDoc<{ perfil: string }>('usuarios', opUser.id);
+    assertEqual(partnerStored?.perfil, 'SOCIO', 'Banco registra sócio sem perfil operacional legado');
 
     // Troca contexto para usuário legado OPERACIONAL e valida acesso completo
     store.setAuthContext({
@@ -218,19 +292,14 @@ async function runTests(): Promise<void> {
     assertEqual(relogin.usuario?.id, me1.usuario?.id, 'Re-login resolve o mesmo usuário master');
     assertEqual(relogin.usuario?.perfil, 'ADMINISTRADOR', 'Re-login mantém acesso completo');
 
-    // 7. Qualquer usuário ativo administra contas; o backend normaliza o perfil único
-    const adminUser = await client.salvarUsuario({
-      username: 'admin_secundario',
-      nome_completo: 'Admin Secundário',
-      email: 'admin2@odysseytur.com.br',
-      perfil: 'ADMINISTRADOR',
-      status: 'ATIVO',
-    });
+    // 7. Só a conta proprietária administra a lista de sócios.
+    // Os sócios ativos mantêm acesso integral aos módulos, mas não podem
+    // promover a própria conta nem cadastrar terceiros.
     const opUser = await client.salvarUsuario({
       username: 'op_padrao',
-      nome_completo: 'Operador Padrão',
+      nome_completo: 'Sócio Operacional',
       email: 'op2@odysseytur.com.br',
-      perfil: 'OPERACIONAL',
+      perfil: 'SOCIO',
       status: 'ATIVO',
     });
 
@@ -240,31 +309,18 @@ async function runTests(): Promise<void> {
       emailVerified: true,
     });
     await client.getMe();
-    const normalizedOp = await client.salvarUsuario({
-      id: opUser.id,
-      username: opUser.username,
-      nome_completo: opUser.nome_completo,
-      email: opUser.email,
-      perfil: 'PROPRIETARIO_MASTER',
-      status: 'ATIVO',
-    });
-    assertEqual(normalizedOp.perfil, 'ADMINISTRADOR', 'Perfil solicitado é normalizado para acesso completo');
-
-    store.setAuthContext({
-      uid: 'uid-admin-sec',
-      email: 'admin2@odysseytur.com.br',
-      emailVerified: true,
-    });
-    await client.getMe();
-    const normalizedAdmin = await client.salvarUsuario({
-      id: adminUser.id,
-      username: adminUser.username,
-      nome_completo: adminUser.nome_completo,
-      email: adminUser.email,
-      perfil: 'PROPRIETARIO_MASTER',
-      status: 'ATIVO',
-    });
-    assertEqual(normalizedAdmin.perfil, 'ADMINISTRADOR', 'Todos os usuários mantêm o perfil único');
+    await expectErrorCode(
+      () => client.salvarUsuario({
+        id: opUser.id,
+        username: opUser.username,
+        nome_completo: opUser.nome_completo,
+        email: opUser.email,
+        perfil: 'PROPRIETARIO_MASTER',
+        status: 'ATIVO',
+      }),
+      'ACESSO_RESTRITO',
+      'Sócio não pode conceder acesso nem se promover a proprietário'
+    );
   });
 
   await test('Atualizações parciais sem sobrescrever createdAt e fluxo OPERACIONAL criar/cancelar reserva', async () => {
@@ -363,7 +419,40 @@ async function runTests(): Promise<void> {
       qtd_base_planejada: 20,
       preco_venda_padrao: 1800,
       status: 'ABERTA',
+      embarques: [{ id_ponto_embarque: ponto.id, ordem_parada: 1, horario_embarque: '06:00' }],
+      roteiro: [{ dia_numero: 1, titulo_atividade: 'Chegada', descricao_detalhada: 'Roteiro inicial' }],
+      servicos: [{ categoria_servico: 'INGRESSO', nome_item: 'Ingresso do parque', esta_incluido: true, valor_opcional_referencia: 0 }],
+      chave_idempotencia: 'odyssey-atomic-excursion-test',
     });
+    const atomicDetail = await client.detalharExcursao(exc.excursao.id);
+    assertEqual(atomicDetail.embarques.length, 1, 'Criação grava embarques na transação principal');
+    assertEqual(atomicDetail.roteiro.length, 1, 'Criação grava roteiro na transação principal');
+    assertEqual(atomicDetail.servicos.length, 1, 'Criação grava serviços na transação principal');
+    const retryPayload = {
+      titulo: 'Bonito Feriado',
+      destino: 'Bonito',
+      uf_destino: 'MS',
+      modalidade: 'PERSONALIZADA',
+      data_saida: '2026-09-04',
+      data_retorno: '2026-09-08',
+      id_veiculo: veic.id,
+      capacidade_legal_passageiros: 24,
+      qtd_base_planejada: 20,
+      preco_venda_padrao: 1800,
+      status: 'ABERTA' as const,
+      embarques: [{ id_ponto_embarque: ponto.id, ordem_parada: 1, horario_embarque: '06:00' }],
+      roteiro: [{ dia_numero: 1, titulo_atividade: 'Chegada', descricao_detalhada: 'Roteiro inicial' }],
+      servicos: [{ categoria_servico: 'INGRESSO', nome_item: 'Ingresso do parque', esta_incluido: true, valor_opcional_referencia: 0 }],
+      chave_idempotencia: 'odyssey-atomic-excursion-test',
+    };
+    const retryExc = await client.criarExcursao(retryPayload);
+    assertEqual(retryExc.excursao.id, exc.excursao.id, 'Chave idempotente reutiliza a mesma excursão');
+    assertEqual(Boolean((retryExc as unknown as { idempotente?: boolean }).idempotente), true, 'Retentativa de criação é identificada como idempotente');
+    await expectErrorCode(
+      () => client.criarExcursao({ ...retryPayload, titulo: 'Payload diferente' }),
+      'IDEMPOTENCIA_CONFLITO',
+      'Reutilização da chave com dados diferentes é rejeitada'
+    );
     const embSaved = await client.salvarEmbarquesExcursao({
       id_excursao: exc.excursao.id,
       itens: [{ id_ponto_embarque: ponto.id, ordem_parada: 1, horario_previsto: '06:00' }],
@@ -451,6 +540,57 @@ async function runTests(): Promise<void> {
     });
     const exc1Id = exc1.excursao.id;
 
+    await expectErrorCode(
+      () => client.criarExcursao({
+        titulo: 'Capacidade acima dos assentos',
+        destino: 'Aparecida',
+        modalidade: 'BATE_VOLTA',
+        data_saida: '2026-08-17',
+        data_retorno: '2026-08-17',
+        id_veiculo: veic.id,
+        capacidade_legal_passageiros: 11,
+        qtd_base_planejada: 11,
+        preco_venda_padrao: 180,
+        status: 'ABERTA',
+      }),
+      'VALIDACAO_CAPACIDADE',
+      'Impede capacidade econômica acima dos assentos físicos'
+    );
+    await expectErrorCode(
+      () => client.atualizarExcursao({
+        id_excursao: exc1Id,
+        id_veiculo: 'veiculo-diferente',
+      }),
+      'TROCA_VEICULO_NAO_SUPORTADA',
+      'Impede trocar veículo sem reconstruir o mapa de assentos'
+    );
+    await expectErrorCode(
+      () => client.atualizarExcursao({
+        id_excursao: exc1Id,
+        data_saida: '2026-02-30',
+        data_retorno: '2026-03-01',
+      }),
+      'VALIDACAO_DATA',
+      'Impede editar excursão com data de saída inexistente'
+    );
+    await expectErrorCode(
+      () => client.atualizarExcursao({
+        id_excursao: exc1Id,
+        data_saida: '2026-08-14',
+        data_retorno: '2026-02-30',
+      }),
+      'VALIDACAO_DATA',
+      'Impede editar excursão com data de retorno inexistente'
+    );
+    await expectErrorCode(
+      () => client.atualizarExcursao({
+        id_excursao: exc1Id,
+        data_limite_quitacao: '2026-02-30',
+      }),
+      'VALIDACAO_DATA',
+      'Impede editar excursão com data limite de quitação inexistente'
+    );
+
     // Conflito de veículo no mesmo período
     await expectErrorCode(
       () =>
@@ -469,6 +609,21 @@ async function runTests(): Promise<void> {
       'CONFLITO_VEICULO',
       'Veículo alocado na mesma data'
     );
+
+    const vehicleRace = await Promise.allSettled([
+      client.criarExcursao({
+        titulo: 'Disputa veículo A', destino: 'Ubatuba', modalidade: 'BATE_VOLTA',
+        data_saida: '2026-08-20', data_retorno: '2026-08-20', id_veiculo: veic.id,
+        capacidade_legal_passageiros: 10, qtd_base_planejada: 10, preco_venda_padrao: 120, status: 'ABERTA',
+      }),
+      client.criarExcursao({
+        titulo: 'Disputa veículo B', destino: 'Ubatuba', modalidade: 'BATE_VOLTA',
+        data_saida: '2026-08-20', data_retorno: '2026-08-20', id_veiculo: veic.id,
+        capacidade_legal_passageiros: 10, qtd_base_planejada: 10, preco_venda_padrao: 120, status: 'ABERTA',
+      }),
+    ]);
+    assertEqual(vehicleRace.filter((r) => r.status === 'fulfilled').length, 1, 'Apenas uma criação concorrente aloca o mesmo veículo no período');
+    assertEqual(vehicleRace.filter((r) => r.status === 'rejected').length, 1, 'A segunda criação concorrente detecta a alocação já gravada no veículo');
 
     const detExc = await client.detalharExcursao(exc1Id);
     assertEqual(detExc.assentos.length, 10, '10 assentos gerados automaticamente');
@@ -559,6 +714,83 @@ async function runTests(): Promise<void> {
         ? (rA.value as { reserva: { id: string } })
         : (rB as PromiseFulfilledResult<{ reserva: { id: string } }>).value;
 
+    // Duas vendas em assentos diferentes disputam a última vaga legal.
+    const capacityExc = await client.criarExcursao({
+      titulo: 'Teste concorrência capacidade legal',
+      destino: 'Santos',
+      modalidade: 'BATE_VOLTA',
+      data_saida: '2026-08-18',
+      data_retorno: '2026-08-18',
+      id_veiculo: veic.id,
+      capacidade_legal_passageiros: 1,
+      qtd_base_planejada: 1,
+      preco_venda_padrao: 100,
+      status: 'ABERTA',
+    });
+    const capacityDetail = await client.detalharExcursao(capacityExc.excursao.id);
+    const capacityBoarding = await client.salvarEmbarquesExcursao({
+      id_excursao: capacityExc.excursao.id,
+      itens: [{ id_ponto_embarque: ponto.id, ordem_parada: 1, horario_previsto: '06:00' }],
+    });
+    const capacityBoardingId = String((capacityBoarding.itens as Array<{ id: string }>)[0].id);
+    const capacityAttempts = await Promise.allSettled([
+      client.criarPreReserva({
+        id_excursao: capacityExc.excursao.id,
+        id_cliente: cli1.id,
+        passageiros: [{ id_passageiro: pax1.id, id_assento: capacityDetail.assentos[0].id, id_embarque: capacityBoardingId }],
+      }),
+      client.criarPreReserva({
+        id_excursao: capacityExc.excursao.id,
+        id_cliente: cli2.id,
+        passageiros: [{ id_passageiro: pax2.id, id_assento: capacityDetail.assentos[1].id, id_embarque: capacityBoardingId }],
+      }),
+    ]);
+    assertEqual(capacityAttempts.filter((r) => r.status === 'fulfilled').length, 1, 'Só uma reserva vence a última vaga legal mesmo com assentos distintos');
+    assertEqual(capacityAttempts.filter((r) => r.status === 'rejected').length, 1, 'A segunda reserva concorrente respeita o contador atômico de capacidade');
+
+    const cliColo = await client.salvarCliente({
+      nome_completo: 'Criança de colo',
+      cpf_numero: '77788899900',
+      telefone_whatsapp: '11988883333',
+    });
+    const paxColo = await client.salvarPassageiro({
+      id_cliente_pessoa: cliColo.id,
+      nome_completo: 'Criança de colo',
+      documento_tipo: 'CERTIDAO_NASCIMENTO',
+      data_nascimento: '2025-01-01',
+    });
+    const lapChildReservation = await client.criarPreReserva({
+      id_excursao: capacityExc.excursao.id,
+      id_cliente: cliColo.id,
+      passageiros: [{
+        id_passageiro: paxColo.id,
+        id_embarque: capacityBoardingId,
+        categoria_tarifa: 'CRIANCA_COLO',
+        ocupa_assento: false,
+        conta_capacidade_legal: false,
+        gera_custo_variavel: false,
+        valor_individual: 0,
+      }],
+    });
+    assert(Boolean((lapChildReservation as { reserva?: { id?: string } }).reserva?.id), 'Criança de colo sem assento pode ser registrada sem consumir capacidade legal quando marcada como isenta');
+
+    const capacityWinnerIndex = capacityAttempts.findIndex((r) => r.status === 'fulfilled');
+    const capacityWinner = (capacityAttempts[capacityWinnerIndex] as PromiseFulfilledResult<{ reserva: { id: string } }>).value;
+    await client.cancelarReserva({
+      id_reserva: capacityWinner.reserva.id,
+      motivo_cancelamento: 'Teste de liberação da capacidade legal',
+      regra_cancelamento_aplicada: 'ISENTO_TOTAL',
+    });
+    const remainingPassenger = capacityWinnerIndex === 0 ? pax2 : pax1;
+    const remainingClient = capacityWinnerIndex === 0 ? cli2 : cli1;
+    const remainingSeat = capacityWinnerIndex === 0 ? capacityDetail.assentos[1].id : capacityDetail.assentos[0].id;
+    const afterCancelReservation = await client.criarPreReserva({
+      id_excursao: capacityExc.excursao.id,
+      id_cliente: remainingClient.id,
+      passageiros: [{ id_passageiro: remainingPassenger.id, id_assento: remainingSeat, id_embarque: capacityBoardingId }],
+    });
+    assert(Boolean((afterCancelReservation as { reserva?: { id?: string } }).reserva?.id), 'Cancelar reserva libera contador atômico de capacidade legal');
+
     // Reserva duplicada para o mesmo passageiro na mesma excursão deve falhar
     await expectErrorCode(
       () =>
@@ -622,6 +854,16 @@ async function runTests(): Promise<void> {
       true,
       'Idempotência de pagamento evita duplicidade'
     );
+    await expectErrorCode(
+      () => client.registrarPagamento({
+        id_reserva: winner.reserva.id,
+        chave_idempotencia: 'pg-idemp-1',
+        valor_recebido_bruto: 249,
+        forma_pagamento: 'PIX',
+      }),
+      'CHAVE_IDEMPOTENCIA_REUTILIZADA',
+      'Rejeita reutilizar chave de pagamento com valor diferente'
+    );
 
     // Tentativa de pagamento acima do saldo deve falhar
     await expectErrorCode(
@@ -638,13 +880,65 @@ async function runTests(): Promise<void> {
 
     // Estorno parcial de R$ 50,00
     const pagId = String((pag1.pagamento as { id: string }).id);
-    await client.estornarPagamento({
+    const estornoPayload = {
       id_pagamento: pagId,
       chave_idempotencia: 'est-1',
       valor_estorno: 50,
       motivo_estorno: 'Ajuste promocional',
       forma_devolucao: 'PIX',
-    });
+    };
+    await client.estornarPagamento(estornoPayload);
+    const estornoDuplicado = await client.estornarPagamento(estornoPayload);
+    assertEqual(
+      Boolean((estornoDuplicado as { idempotente?: boolean }).idempotente),
+      true,
+      'Repetição do mesmo estorno não duplica devolução'
+    );
+    await expectErrorCode(
+      () => client.estornarPagamento({ ...estornoPayload, valor_estorno: 51 }),
+      'CHAVE_IDEMPOTENCIA_REUTILIZADA',
+      'Reutilização da chave de estorno com valor diferente é rejeitada'
+    );
+    await expectErrorCode(
+      () => client.estornarPagamento({
+        id_pagamento: pagId,
+        chave_idempotencia: 'est-excesso-1',
+        valor_estorno: 201,
+        motivo_estorno: 'Tentativa acima do saldo estornável',
+        forma_devolucao: 'PIX',
+      }),
+      'ESTORNO_EXCEDE_PAGAMENTO',
+      'Estorno acumulado não pode exceder o pagamento'
+    );
+
+    const concorrentesEstorno = await Promise.allSettled([
+      client.estornarPagamento({
+        id_pagamento: pagId,
+        chave_idempotencia: 'est-concorrente-a',
+        valor_estorno: 125,
+        motivo_estorno: 'Estorno concorrente A',
+        forma_devolucao: 'PIX',
+      }),
+      client.estornarPagamento({
+        id_pagamento: pagId,
+        chave_idempotencia: 'est-concorrente-b',
+        valor_estorno: 125,
+        motivo_estorno: 'Estorno concorrente B',
+        forma_devolucao: 'PIX',
+      }),
+    ]);
+    assertEqual(
+      concorrentesEstorno.filter((result) => result.status === 'fulfilled').length,
+      1,
+      'Somente um estorno concorrente que excederia o saldo pode ser concluído'
+    );
+    const estornoRejeitado = concorrentesEstorno.find((result) => result.status === 'rejected');
+    assert(estornoRejeitado?.status === 'rejected', 'A segunda tentativa concorrente é rejeitada');
+    assertEqual(
+      (estornoRejeitado.reason as { code?: string }).code,
+      'ESTORNO_EXCEDE_PAGAMENTO',
+      'A tentativa concorrente rejeitada recebe o código de limite acumulado'
+    );
 
     const desp = await client.salvarDespesa({
       id_excursao: exc1Id,
@@ -659,6 +953,39 @@ async function runTests(): Promise<void> {
       valor_pago: 120,
       forma_pagamento: 'PIX',
     });
+    const pagamentoDespDup = await client.pagarDespesa({
+      id_despesa: String((desp.despesa as { id: string }).id),
+      chave_idempotencia: 'pdesp-1',
+      valor_pago: 120,
+      forma_pagamento: 'PIX',
+    });
+    assertEqual(
+      Boolean((pagamentoDespDup as { idempotente?: boolean }).idempotente),
+      true,
+      'Idempotência de pagamento de despesa evita duplicidade'
+    );
+    await expectErrorCode(
+      () => client.pagarDespesa({
+        id_despesa: String((desp.despesa as { id: string }).id),
+        chave_idempotencia: 'pdesp-1',
+        valor_pago: 119,
+        forma_pagamento: 'PIX',
+      }),
+      'CHAVE_IDEMPOTENCIA_REUTILIZADA',
+      'Rejeita reutilizar chave de despesa com valor diferente'
+    );
+    await expectErrorCode(
+      () => client.salvarDespesa({
+        id: String((desp.despesa as { id: string }).id),
+        id_excursao: exc1Id,
+        id_fornecedor: forn.id,
+        categoria: 'FRETAMENTO',
+        descricao: 'Redução inválida após pagamento',
+        valor_obrigacao: 100,
+      }),
+      'VALOR_INFERIOR_AO_PAGO',
+      'Impede reduzir obrigação abaixo do total já pago'
+    );
 
     const custoPlanejado = await client.salvarCustoExcursao({
       id_excursao: exc1Id,
@@ -688,13 +1015,241 @@ async function runTests(): Promise<void> {
 
     const painel = await client.painelFinanceiroExcursao(exc1Id);
     assertEqual(painel.receita_bruta_paga_clientes, 250, 'Receita bruta paga conferida');
-    assertEqual(painel.total_estornado, 50, 'Estorno conferido');
-    assertEqual(painel.receita_liquida_estornos, 200, 'Receita líquida de estornos conferida');
+    assertEqual(painel.total_estornado, 175, 'Estornos parciais e concorrentes são conciliados');
+    assertEqual(painel.receita_liquida_estornos, 75, 'Receita líquida após estornos parciais e concorrentes');
     assertEqual(painel.despesas_pagas, 120, 'Despesa paga conferida');
     assertEqual(painel.despesas_incorridas, 590, 'Despesas registradas incluem itens vinculados e avulsos');
     assertEqual(painel.custos_realizados, 770, 'Custo realizado soma despesas e custos sem despesa vinculada, sem duplicar vínculo');
     assertEqual(painel.custo_final_projetado, 770, 'Custo final projetado considera o realizado consolidado');
-    assertEqual(painel.fluxo_caixa_efetivo, 80, 'Fluxo de caixa efetivo = 200 - 120');
+    assertEqual(painel.fluxo_caixa_efetivo, -45, 'Fluxo de caixa efetivo = 75 - 120');
+
+    const reservaCancelada = await client.cancelarReserva({
+      id_reserva: winner.reserva.id,
+      motivo_cancelamento: 'Cancelamento após pagamento parcial e estornos',
+      regra_cancelamento_aplicada: 'MULTA_FIXA',
+      valor_multa_retida: 50,
+    });
+    const reservaCanceladaDoc = reservaCancelada.reserva as {
+      valor_pago_centavos: number;
+      saldo_pendente_centavos: number;
+      valor_devolucao_pendente_centavos: number;
+      status_financeiro: string;
+    };
+    assertEqual(reservaCanceladaDoc.valor_pago_centavos, 7500, 'Cancelamento preserva o valor líquido já pago');
+    assertEqual(reservaCanceladaDoc.saldo_pendente_centavos, 0, 'Multa já está coberta pelo valor recebido');
+    assertEqual(reservaCanceladaDoc.valor_devolucao_pendente_centavos, 2500, 'Diferença acima da multa vira devolução pendente');
+    assertEqual(reservaCanceladaDoc.status_financeiro, 'DEVOLUCAO_PENDENTE', 'Reserva sinaliza devolução pendente');
+    const parcelasCanceladas = await store.listDocsAll<{ status_parcela: string }>('parcelas', { filters: [{ field: 'id_origem', op: '==', value: winner.reserva.id }] });
+    assertEqual(parcelasCanceladas.every((parcela) => parcela.status_parcela === 'CANCELADA'), true, 'Parcelas antigas são encerradas junto da reserva');
+
+    await client.estornarPagamento({
+      id_pagamento: pagId,
+      chave_idempotencia: 'est-cancel-refund',
+      valor_estorno: 25,
+      motivo_estorno: 'Devolução do excedente após cancelamento',
+      forma_devolucao: 'PIX',
+    });
+    const reservaAposDevolucao = await client.detalharReserva(winner.reserva.id);
+    const reservaAposDevolucaoDoc = reservaAposDevolucao.reserva as {
+      valor_pago_centavos: number;
+      saldo_pendente_centavos: number;
+      valor_devolucao_pendente_centavos: number;
+      status_financeiro: string;
+    };
+    assertEqual(reservaAposDevolucaoDoc.valor_pago_centavos, 5000, 'Devolução preserva somente o valor da multa');
+    assertEqual(reservaAposDevolucaoDoc.valor_devolucao_pendente_centavos, 0, 'Devolução pendente é liquidada');
+    assertEqual(reservaAposDevolucaoDoc.status_financeiro, 'QUITADA', 'Multa retida fica financeiramente quitada');
+    await expectErrorCode(
+      () => client.estornarPagamento({
+        id_pagamento: pagId,
+        chave_idempotencia: 'est-cancel-excess',
+        valor_estorno: 1,
+        motivo_estorno: 'Tentativa de devolver multa retida',
+        forma_devolucao: 'PIX',
+      }),
+      'ESTORNO_EXCEDE_DEVOLUCAO_PENDENTE',
+      'Não permite devolver o valor retido como multa'
+    );
+
+    const stagedCost = await client.salvarCustoExcursao({
+      id_excursao: exc1Id,
+      categoria: 'HOSPEDAGEM',
+      grupo_categoria: 'PERNOITE_ALIMENTACAO_EQUIPE',
+      descricao: 'Hospedagem prevista da equipe',
+      tipo_custo: 'FIXO',
+      valor_unitario_previsto: 50,
+      etapa_custo: 'PREVISTO',
+    });
+    const stagedCostId = String((stagedCost.custo as { id: string }).id);
+    const contractedCost = await client.salvarCustoExcursao({
+      id: stagedCostId,
+      id_excursao: exc1Id,
+      categoria: 'HOSPEDAGEM',
+      grupo_categoria: 'PERNOITE_ALIMENTACAO_EQUIPE',
+      descricao: 'Hospedagem contratada da equipe',
+      tipo_custo: 'FIXO',
+      valor_unitario_previsto: 50,
+      valor_contratado: 45,
+      etapa_custo: 'CONTRATADO',
+    });
+    assertEqual((contractedCost.custo as { etapa_custo: string }).etapa_custo, 'CONTRATADO', 'Custo avança para contratado com valor formalizado');
+    await expectErrorCode(
+      () => client.salvarCustoExcursao({
+        id: stagedCostId, id_excursao: exc1Id, categoria: 'HOSPEDAGEM',
+        grupo_categoria: 'PERNOITE_ALIMENTACAO_EQUIPE', descricao: 'Tentativa de retrocesso',
+        tipo_custo: 'FIXO', valor_unitario_previsto: 50, etapa_custo: 'PREVISTO',
+      }),
+      'TRANSICAO_CUSTO_INVALIDA',
+      'Etapa de custo não pode retroceder sem ajuste auditado'
+    );
+    await expectErrorCode(
+      () => client.salvarCustoExcursao({
+        id_excursao: exc1Id, categoria: 'HOSPEDAGEM',
+        grupo_categoria: 'PERNOITE_ALIMENTACAO_EQUIPE', descricao: 'Contratação sem valor',
+        tipo_custo: 'FIXO', valor_unitario_previsto: 50, etapa_custo: 'CONTRATADO',
+      }),
+      'VALOR_CONTRATADO_OBRIGATORIO',
+      'Contratação exige valor contratado'
+    );
+    const incurredCost = await client.salvarCustoExcursao({
+      id: stagedCostId,
+      id_excursao: exc1Id,
+      categoria: 'HOSPEDAGEM',
+      grupo_categoria: 'PERNOITE_ALIMENTACAO_EQUIPE',
+      descricao: 'Hospedagem realizada da equipe',
+      tipo_custo: 'FIXO',
+      valor_unitario_previsto: 50,
+      valor_contratado: 45,
+      valor_realizado: 42,
+      etapa_custo: 'INCORRIDO',
+    });
+    assertEqual((incurredCost.custo as { etapa_custo: string }).etapa_custo, 'INCORRIDO', 'Custo avança para incorrido com valor realizado');
+
+    const excMeta = await client.criarExcursao({
+      titulo: 'Teste base de viabilidade',
+      destino: 'Atibaia',
+      modalidade: 'BATE_VOLTA',
+      data_saida: '2027-01-15',
+      data_retorno: '2027-01-15',
+      id_veiculo: veic.id,
+      capacidade_legal_passageiros: 10,
+      qtd_base_planejada: 8,
+      qtd_minima_viabilidade: 4,
+      preco_venda_padrao: 100,
+      status: 'PLANEJAMENTO',
+    });
+    const custoMeta = await client.salvarCustoExcursao({
+      id_excursao: excMeta.excursao.id,
+      categoria: 'Transporte',
+      grupo_categoria: 'TRANSPORTE',
+      descricao: 'Custo fixo teste meta',
+      tipo_custo: 'FIXO',
+      valor_unitario_previsto: 100,
+    });
+    const custoMetaId = String((custoMeta as { custo: { id: string } }).custo.id);
+    await expectErrorCode(
+      () => client.salvarDespesa({
+        id_excursao: exc1Id,
+        id_custo_planejado: custoMetaId,
+        categoria: 'TRANSPORTE',
+        descricao: 'Vínculo cruzado inválido',
+        valor_obrigacao: 100,
+      }),
+      'CUSTO_NAO_PERTENCE_EXCURSAO',
+      'Impede vincular despesa a custo de outra excursão'
+    );
+    await client.salvarCustoExcursao({
+      id_excursao: excMeta.excursao.id,
+      categoria: 'Ingresso',
+      grupo_categoria: 'OUTROS',
+      descricao: 'Custo variável teste meta',
+      tipo_custo: 'VARIAVEL_PASSAGEIRO',
+      valor_unitario_previsto: 10,
+    });
+    const painelMeta = await client.painelFinanceiroExcursao(excMeta.excursao.id);
+    assertEqual(painelMeta.orcamento_atualizado_meta, 140, 'Orçamento usa meta mínima (4), não base planejada (8)');
+    assertEqual(painelMeta.custo_variavel_unitario, 10, 'Custo variável unitário preservado no painel');
+
+    await expectErrorCode(
+      () => client.atualizarExcursao({
+        id_excursao: excMeta.excursao.id,
+        qtd_minima_viabilidade: 11,
+      }),
+      'VALIDACAO_CAPACIDADE',
+      'Rejeita meta mínima acima da capacidade legal'
+    );
+    await expectErrorCode(
+      () => client.salvarCustoExcursao({
+        id_excursao: excMeta.excursao.id,
+        id: custoMetaId,
+        categoria: 'Transporte',
+        grupo_categoria: 'TRANSPORTE',
+        descricao: 'Tentativa de custo realizado negativo',
+        tipo_custo: 'FIXO',
+        valor_unitario_previsto: 100,
+        valor_realizado: -1,
+      }),
+      'VALIDACAO_CUSTO',
+      'Rejeita valor realizado negativo no serviço'
+    );
+    await expectErrorCode(
+      () => client.salvarCustoExcursao({
+        id_excursao: exc1Id,
+        id: custoMetaId,
+        categoria: 'Transporte',
+        grupo_categoria: 'TRANSPORTE',
+        descricao: 'Tentativa de mover custo entre excursões',
+        tipo_custo: 'FIXO',
+        valor_unitario_previsto: 100,
+      }),
+      'CUSTO_NAO_PERTENCE_EXCURSAO',
+      'Impede sobrescrever custo de outra excursão'
+    );
+
+    const simulacaoValida = await client.criarSimulacaoOcupacao({
+      id_excursao: exc1Id,
+      nome_cenario: 'Teste de validação',
+      ocupacao_simulada_qtd: 12,
+      preco_simulado_passageiro: 100,
+      custo_fixo_referencia: 500,
+      custo_variavel_unitario_referencia: 20,
+    });
+    const simulacaoSalva = (simulacaoValida as { simulacao: { receita_estimada: number; custo_estimado: number; lucro_estimado: number } }).simulacao;
+    assertEqual(simulacaoSalva.receita_estimada, 1200, 'Simulação calcula receita em reais');
+    assertEqual(simulacaoSalva.custo_estimado, 740, 'Simulação calcula custo fixo e variável');
+    assertEqual(simulacaoSalva.lucro_estimado, 460, 'Simulação calcula resultado corretamente');
+
+    await expectErrorCode(
+      () => client.criarSimulacaoOcupacao({
+        id_excursao: exc1Id,
+        nome_cenario: 'Ocupação fracionária',
+        ocupacao_simulada_qtd: 2.5,
+        preco_simulado_passageiro: 100,
+      }),
+      'VALIDACAO_SIMULACAO',
+      'Rejeita quantidade fracionária de passageiros'
+    );
+    await expectErrorCode(
+      () => client.criarSimulacaoOcupacao({
+        id_excursao: exc1Id,
+        nome_cenario: 'Preço negativo',
+        ocupacao_simulada_qtd: 2,
+        preco_simulado_passageiro: -1,
+      }),
+      'VALIDACAO_SIMULACAO',
+      'Rejeita preço negativo na simulação'
+    );
+    await expectErrorCode(
+      () => client.criarSimulacaoOcupacao({
+        id_excursao: exc1Id,
+        nome_cenario: 'Custo negativo',
+        ocupacao_simulada_qtd: 2,
+        preco_simulado_passageiro: 100,
+        custo_fixo_referencia: -1,
+      }),
+      'VALIDACAO_SIMULACAO',
+      'Rejeita custo de referência negativo'
+    );
 
     // Todos os usuários ativos acessam os dados necessários à operação da agência
     const cliMasterView = await client.listarClientes();
@@ -843,6 +1398,64 @@ async function runTests(): Promise<void> {
 
     const lancs = await client.listarLancamentosFinanceiros({ id_origem: venda1.id });
     assertEqual(lancs.length, 2, 'Gera lançamento RECEBER cliente e PAGAR fornecedor');
+  });
+
+  await test('Rollback integral da criação de excursão quando um item auxiliar falha', async () => {
+    const store = new FailingAuxiliaryWriteStore({
+      uid: 'uid-master-rollback',
+      email: 'odysseyturpp@gmail.com',
+      emailVerified: true,
+    });
+    const client = new OdysseyClient(store);
+    await client.getMe();
+
+    const veic = await client.salvarVeiculo({
+      nome_identificacao: 'Veículo Rollback',
+      tipo_transporte: 'MICRO_ONIBUS',
+      capacidade_legal_passageiros: 20,
+      qtd_assentos_fisicos_passageiros: 20,
+    });
+    const ponto = await client.salvarPontoEmbarque({
+      nome_ponto: 'Ponto Rollback',
+      cidade: 'Presidente Prudente',
+      uf: 'SP',
+    });
+
+    let failed = false;
+    try {
+      await client.criarExcursao({
+        titulo: 'Excursão Rollback',
+        destino: 'Destino de Teste',
+        data_saida: '2026-10-10',
+        data_retorno: '2026-10-11',
+        id_veiculo: veic.id,
+        qtd_base_planejada: 10,
+        preco_venda_padrao: 100,
+        chave_idempotencia: 'odyssey-rollback-auxiliary-test',
+        embarques: [
+          { id_ponto_embarque: ponto.id, ordem_parada: 1, horario_embarque: '06:00' },
+        ],
+        roteiro: [
+          { dia_numero: 1, titulo_atividade: 'Atividade de teste' },
+        ],
+        servicos: [
+          { categoria_servico: 'INGRESSO', nome_item: 'Serviço que falhará', esta_incluido: true },
+        ],
+      });
+    } catch {
+      failed = true;
+    }
+
+    assertEqual(failed, true, 'A falha auxiliar interrompe a criação');
+    assertEqual((await store.listDocsAll('excursoes')).length, 0, 'Nenhuma excursão parcial permanece');
+    assertEqual((await store.listDocsAll('assentos')).length, 0, 'Nenhum assento parcial permanece');
+    assertEqual((await store.listDocsAll('embarques')).length, 0, 'Nenhum embarque parcial permanece');
+    assertEqual((await store.listDocsAll('excursao_roteiro')).length, 0, 'Nenhum roteiro parcial permanece');
+    assertEqual((await store.listDocsAll('excursao_servicos')).length, 0, 'Nenhum serviço parcial permanece');
+    assertEqual((await store.listDocsAll('_meta_contadores')).length, 0, 'Contador sequencial é revertido');
+    const vehicleAfter = await store.getDoc<Record<string, unknown>>('veiculos', veic.id);
+    assertEqual(Array.isArray(vehicleAfter?.excursao_alocacoes), false, 'Alocação do veículo é revertida');
+    assertEqual(Number(vehicleAfter?.revision_alocacao || 0), 0, 'Revisão de alocação não avança');
   });
 
   await test('Integridade da cadeia SHA-256 de auditoria, detecção de fraude, reconciliação e Backup/Restore', async () => {

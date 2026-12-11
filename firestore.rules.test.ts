@@ -73,7 +73,7 @@ const dirtyDozenPayloads: DirtyDozenCase[] = [
     payload: { perfil: 'INVALID_ROLE', permissoes_extras: ['*'] },
     expectedOutcome: 'PERMISSION_DENIED',
     assertRuleProtection: (rules) => {
-      assert.match(rules, /match \/usuarios\/\{usuarioId\}[\s\S]*allow update:[\s\S]*isActiveMember\(\)[\s\S]*isValidUsuario\(incoming\(\)\)/);
+      assert.match(rules, /match \/usuarios\/\{usuarioId\}[\s\S]*allow update:[\s\S]*isMasterOwner\(\)[\s\S]*isValidUsuario\(incoming\(\)\)/);
     },
   },
   {
@@ -216,7 +216,7 @@ assert.match(rulesContent, /isOptIntNonNeg\(data, 'valor_realizado_centavos'\)/)
 assert.match(rulesContent, /isOptMapList\(data, 'passeios_inclusos', 40\)/);
 assert.match(rulesContent, /match \/produtos\/\{produtoId\}[\s\S]*allow delete: if isValidId\(produtoId\) && canWriteSales\(\);/);
 assert.match(rulesContent, /function isValidServicoCatalogo\(data\)[\s\S]*duracao_horas[\s\S]*inclui_transporte/);
-assert.match(rulesContent, /match \/usuarios\/\{usuarioId\}[\s\S]*allow update:[\s\S]*isActiveMember\(\)[\s\S]*isValidUsuario\(incoming\(\)\)[\s\S]*incoming\(\)\.updatedAt == request\.time/);
+assert.match(rulesContent, /match \/usuarios\/\{usuarioId\}[\s\S]*allow update:[\s\S]*isMasterOwner\(\)[\s\S]*isValidUsuario\(incoming\(\)\)[\s\S]*incoming\(\)\.updatedAt == request\.time/);
 assert.match(rulesContent, /match \/auth_uid_index\/\{uid\}[\s\S]*allow update:[\s\S]*isValidAuthUidIndex\(incoming\(\)\)/);
 
 console.log(
