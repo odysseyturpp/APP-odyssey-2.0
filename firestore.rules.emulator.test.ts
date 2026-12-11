@@ -21,7 +21,13 @@ const projectId = 'demo-odyssey-access-tests';
 const rules = fs.readFileSync('firestore.rules', 'utf8');
 let env: RulesTestEnvironment;
 
-async function seedActiveMember(uid: string, email: string, userId: string, active = true) {
+async function seedActiveMember(
+  uid: string,
+  email: string,
+  userId: string,
+  active = true,
+  perfil = 'ADMINISTRADOR'
+) {
   await env.withSecurityRulesDisabled(async (context) => {
     const db = context.firestore();
     const now = new Date();
@@ -30,7 +36,7 @@ async function seedActiveMember(uid: string, email: string, userId: string, acti
       username: userId,
       nome_completo: 'Usuário de Teste',
       email,
-      perfil: 'ADMINISTRADOR',
+      perfil,
       permissoes: ['*'],
       permissoes_extras: [],
       permissoes_customizadas_json: '{}',
@@ -63,6 +69,7 @@ async function run() {
   try {
     await seedActiveMember('uid-active', 'ativo@example.com', 'usr_active');
     await seedActiveMember('uid-inactive', 'inativo@example.com', 'usr_inactive', false);
+    await seedActiveMember('uid-nonpartner', 'operacional@example.com', 'usr_nonpartner', true, 'OPERACIONAL');
 
     const activeDb = env.authenticatedContext('uid-active', {
       email: 'ativo@example.com',
@@ -136,6 +143,12 @@ async function run() {
       email_verified: false,
     }).firestore();
     await assertFails(getDoc(doc(unverifiedDb, 'clientes', 'cliente_existente')));
+
+    const nonPartnerDb = env.authenticatedContext('uid-nonpartner', {
+      email: 'operacional@example.com',
+      email_verified: true,
+    }).firestore();
+    await assertFails(getDoc(doc(nonPartnerDb, 'clientes', 'cliente_existente')));
 
     const anonymousDb = env.unauthenticatedContext().firestore();
     await assertFails(getDoc(doc(anonymousDb, 'clientes', 'cliente_existente')));
