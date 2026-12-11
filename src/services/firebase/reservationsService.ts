@@ -1021,19 +1021,16 @@ async function encerrarReservaComEstado(
     checkPermissionOnUser(user, 'financeiro:escrever');
 
   const [resPaxList, parcelasList, participantesList] = await Promise.all([
-    store.listDocs<ReservaPassageiroDoc>('reserva_passageiros', {
+    store.listDocsAll<ReservaPassageiroDoc>('reserva_passageiros', {
       filters: [{ field: 'id_reserva', op: '==', value: id_reserva }],
-      limitCount: 100,
     }),
     canFinanceParcelas
-      ? store.listDocs<Record<string, unknown>>('parcelas', {
+      ? store.listDocsAll<Record<string, unknown>>('parcelas', {
           filters: [{ field: 'id_origem', op: '==', value: id_reserva }],
-          limitCount: 100,
         })
       : Promise.resolve([]),
-    store.listDocs<Record<string, unknown>>('participantes', {
+    store.listDocsAll<Record<string, unknown>>('participantes', {
       filters: [{ field: 'id_reserva', op: '==', value: id_reserva }],
-      limitCount: 100,
     }),
   ]);
 
@@ -1183,9 +1180,7 @@ export async function expirarPreReservasVencidas(
   store: OdysseyStore
 ): Promise<Record<string, unknown>> {
   await requireAuthenticatedActor(store, 'reservas:escrever');
-  const reservas = await store.listDocs<ReservaDoc>('reservas', {
-    limitCount: 1000,
-  });
+  const reservas = await store.listDocsAll<ReservaDoc>('reservas');
   const nowIso = store.nowIso();
   const vencidas = reservas.filter(
     (r) =>

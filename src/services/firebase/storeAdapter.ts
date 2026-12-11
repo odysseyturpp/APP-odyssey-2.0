@@ -10,6 +10,7 @@ import {
   runTransaction as firestoreRunTransaction,
   serverTimestamp,
   setDoc,
+  startAfter,
   Timestamp,
   updateDoc,
   where as firestoreWhere,
@@ -77,6 +78,10 @@ export interface OdysseyStore {
   listDocs<T = Record<string, unknown>>(
     collectionName: string,
     options?: ListDocsOptions
+  ): Promise<T[]>;
+  listDocsAll<T = Record<string, unknown>>(
+    collectionName: string,
+    options?: Omit<ListDocsOptions, 'limitCount'>
   ): Promise<T[]>;
   setDoc(
     collectionName: string,
@@ -224,6 +229,36 @@ export class FirestoreWebStore implements OdysseyStore {
         const normalized = normalizeDocValues<T>(docSnap.data(), docSnap.id);
         if (normalized) rows.push(normalized);
       });
+      return rows;
+    } catch (error) {
+      if (error instanceof OdysseyServiceError) throw error;
+      handleFirestoreError(error, OperationType.LIST, path);
+    }
+  }
+
+  async listDocsAll<T = Record<string, unknown>>(
+    collectionName: string,
+    options?: Omit<ListDocsOptions, 'limitCount'>
+  ): Promise<T[]> {
+    const db = this.requireDb();
+    const path = collectionName;
+    try {
+      const filters: QueryConstraint[] = [];
+      for (const f of options?.filters ?? []) filters.push(firestoreWhere(f.field, f.op, f.value));
+      const rows: T[] = [];
+      let cursor: unknown;
+      while (true) {
+        const constraints = [...filters];
+        if (cursor) constraints.push(startAfter(cursor));
+        constraints.push(firestoreLimit(500));
+        const snap = await getDocs(query(collection(db, collectionName), ...constraints));
+        snap.forEach((docSnap) => {
+          const normalized = normalizeDocValues<T>(docSnap.data(), docSnap.id);
+          if (normalized) rows.push(normalized);
+        });
+        if (snap.size < 500) break;
+        cursor = snap.docs[snap.docs.length - 1];
+      }
       return rows;
     } catch (error) {
       if (error instanceof OdysseyServiceError) throw error;
@@ -492,6 +527,13 @@ export class InMemoryFirestoreStore implements OdysseyStore {
       }
     }
     return items;
+  }
+
+  async listDocsAll<T = Record<string, unknown>>(
+    collectionName: string,
+    options?: Omit<ListDocsOptions, 'limitCount'>
+  ): Promise<T[]> {
+    return this.listDocs<T>(collectionName, { ...options, limitCount: Number.MAX_SAFE_INTEGER });
   }
 
   async setDoc(

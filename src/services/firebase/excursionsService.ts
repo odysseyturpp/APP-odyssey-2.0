@@ -404,8 +404,8 @@ export async function buildPainelFinanceiroExcursaoData(
     combustivel_incluso: c.combustivel_incluso,
   }));
   const activeReservationIds = new Set(reservas.filter((r) => !['CANCELADA', 'EXPIRADA', 'NO_SHOW'].includes(r.status_reserva)).map((r) => r.id));
-  const reservationPassengers = await store.listDocs<ReservaPassageiroDoc>('reserva_passageiros', {
-    filters: [{ field: 'id_excursao', op: '==', value: exc.id }], limitCount: 2000,
+  const reservationPassengers = await store.listDocsAll<ReservaPassageiroDoc>('reserva_passageiros', {
+    filters: [{ field: 'id_excursao', op: '==', value: exc.id }],
   });
   const activeReservationPassengers = reservationPassengers.filter((rp) => rp.status === 'ATIVO' && activeReservationIds.has(rp.id_reserva));
   const hasPassengerBreakdown = activeReservationPassengers.length > 0;
@@ -769,26 +769,22 @@ export async function detalharExcursao(
       limitCount: 100,
     }),
     store.listDocs<PontoEmbarqueRegistro>('pontos_embarque', { limitCount: 300 }),
-    store.listDocs<ReservaDoc>('reservas', {
+    store.listDocsAll<ReservaDoc>('reservas', {
       filters: [{ field: 'id_excursao', op: '==', value: id_excursao }],
-      limitCount: 500,
     }),
-    store.listDocs<ReservaPassageiroDoc>('reserva_passageiros', {
+    store.listDocsAll<ReservaPassageiroDoc>('reserva_passageiros', {
       filters: [{ field: 'id_excursao', op: '==', value: id_excursao }],
-      limitCount: 1000,
     }),
     store.listDocs<Record<string, unknown>>('clientes', { limitCount: 500 }),
     store.listDocs<Record<string, unknown>>('passageiros', { limitCount: 500 }),
     canFinance || canSim
-      ? store.listDocs<CustoDoc>('custos', {
+      ? store.listDocsAll<CustoDoc>('custos', {
           filters: [{ field: 'id_excursao', op: '==', value: id_excursao }],
-          limitCount: 200,
         })
       : Promise.resolve([] as CustoDoc[]),
     canFinance
-      ? store.listDocs<DespesaDoc>('despesas', {
+      ? store.listDocsAll<DespesaDoc>('despesas', {
           filters: [{ field: 'id_excursao', op: '==', value: id_excursao }],
-          limitCount: 300,
         })
       : Promise.resolve([] as DespesaDoc[]),
     canSim
@@ -1495,13 +1491,11 @@ export async function cancelarExcursao(
   }
 
   const [reservas, despesas] = await Promise.all([
-    store.listDocs<ReservaDoc>('reservas', {
+    store.listDocsAll<ReservaDoc>('reservas', {
       filters: [{ field: 'id_excursao', op: '==', value: exc.id }],
-      limitCount: 500,
     }),
-    store.listDocs<DespesaDoc>('despesas', {
+    store.listDocsAll<DespesaDoc>('despesas', {
       filters: [{ field: 'id_excursao', op: '==', value: exc.id }],
-      limitCount: 300,
     }),
   ]);
 

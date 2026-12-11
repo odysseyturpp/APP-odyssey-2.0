@@ -77,6 +77,20 @@ async function runTests(): Promise<void> {
     assertEqual(calcPercentCentavos(10000, 30), 3000, 'percentual exato em centavos');
   });
 
+  await test('Paginação completa de consultas acima do limite de 500 registros', async () => {
+    const store = new InMemoryFirestoreStore();
+    for (let i = 0; i < 1125; i++) {
+      await store.setDoc('registros_paginados', 'registro_' + String(i).padStart(4, '0'), {
+        grupo: i % 2 === 0 ? 'EXCURSAO_A' : 'EXCURSAO_B',
+        indice: i,
+      });
+    }
+    const rows = await store.listDocsAll<{ id: string; grupo: string }>('registros_paginados', {
+      filters: [{ field: 'grupo', op: '==', value: 'EXCURSAO_A' }],
+    });
+    assertEqual(rows.length, 563, 'Todas as páginas filtradas são recuperadas sem truncamento');
+  });
+
   await test('Bootstrap técnico e acesso integral aos sócios autorizados', async () => {
     const store = new InMemoryFirestoreStore({
       uid: 'uid-master-1',
