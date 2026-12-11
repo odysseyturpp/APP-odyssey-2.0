@@ -485,7 +485,7 @@ export async function registrarPagamento(
       data_pagamento: dataPag,
       referencia_externa: cleanText(payload.referencia_externa_transacao, 120),
       observacoes: cleanText(payload.comprovante_drive_file_id, 500),
-      chave_idempotencia: chaveIdempotencia,
+      chave_idempotencia: cleanText(payload.chave_idempotencia, 160),
     };
 
     await tx.setDoc('pagamentos', pagId, {
