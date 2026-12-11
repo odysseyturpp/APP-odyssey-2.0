@@ -411,6 +411,9 @@ export async function buildPainelFinanceiroExcursaoData(
   const seatOccupants = hasPassengerBreakdown ? activeReservationPassengers.filter((rp) => rp.ocupa_assento !== false && rp.crianca_colo !== true).length : ocupacao.assentos_ocupados;
   const legalPassengers = hasPassengerBreakdown ? activeReservationPassengers.filter((rp) => rp.conta_capacidade_legal !== false).length : ocupacao.passageiros_totais_ativos;
   const courtesyPassengers = Math.max(0, paxOcup - payingPassengers);
+  const passengerRevenueCent = hasPassengerBreakdown
+    ? activeReservationPassengers.reduce((sum, rp) => sum + Number(rp.valor_individual_centavos ?? Number(exc.preco_venda_padrao_centavos || 0)), 0)
+    : Number(exc.preco_venda_padrao_centavos || 0) * payingPassengers;
   const economics = calculateExcursionEconomics({
     custos: economicsCosts,
     passageiros_base: basePlanejada,
@@ -418,6 +421,7 @@ export async function buildPainelFinanceiroExcursaoData(
     pessoas_custo_base: basePlanejada,
     pessoas_custo_cenario: peopleGeneratingVariableCost,
     pagantes_cenario: payingPassengers,
+    receita_cenario_centavos: passengerRevenueCent,
     capacidade: Math.max(1, Number(exc.capacidade_legal_passageiros || 1)),
     preco_passageiro_centavos: Number(exc.preco_venda_padrao_centavos || 0),
   });
@@ -427,8 +431,13 @@ export async function buildPainelFinanceiroExcursaoData(
   const orcOcupCent = economics.custo_total_cenario_centavos;
 
   const activeDespesas = despesas.filter((d) => d.status_pagamento !== 'CANCELADA');
-  const custosEtapaPrevistosCent = activeCustos.filter((c) => (c.etapa_custo || 'PREVISTO') === 'PREVISTO').reduce((s, c) => s + Number(c.valor_centavos || 0), 0);
-  const custosEtapaContratadosCent = activeCustos.filter((c) => c.etapa_custo === 'CONTRATADO').reduce((s, c) => s + Number(c.valor_contratado_centavos ?? c.valor_centavos ?? 0), 0);
+  const custosComDespesaVinculada = new Set(activeDespesas.map((d) => String(d.id_custo_planejado || '')).filter(Boolean));
+  const custosSemDespesaVinculada = activeCustos.filter((c) => !custosComDespesaVinculada.has(c.id));
+  const etapaEfetiva = (c: CustoDoc) => c.etapa_custo || (Number(c.valor_realizado_centavos || 0) > 0 ? 'INCORRIDO' : 'PREVISTO');
+  const custosEtapaPrevistosCent = custosSemDespesaVinculada.filter((c) => etapaEfetiva(c) === 'PREVISTO').reduce((s, c) => s + Number(c.valor_centavos || 0), 0);
+  const custosEtapaContratadosCent = custosSemDespesaVinculada.filter((c) => etapaEfetiva(c) === 'CONTRATADO').reduce((s, c) => s + Number(c.valor_contratado_centavos ?? c.valor_centavos ?? 0), 0);
+  const custosEtapaIncorridosCent = despIncorridasCent + custosSemDespesaVinculada.filter((c) => etapaEfetiva(c) === 'INCORRIDO').reduce((s, c) => s + Number(c.valor_realizado_centavos ?? c.valor_centavos ?? 0), 0);
+  const custosEmProjecaoCent = custosEtapaPrevistosCent + custosEtapaContratadosCent + custosEtapaIncorridosCent;
   const despIncorridasCent = activeDespesas.reduce(
     (sum, d) => sum + Number(d.valor_real_centavos || 0),
     0
@@ -455,7 +464,7 @@ export async function buildPainelFinanceiroExcursaoData(
   );
   const despPendCent = Math.max(0, despIncorridasCent - despPagasCent);
 
-  const custoFinalProjCent = Math.max(orcOcupCent, custosRealizadosCent);
+  const custoFinalProjCent = Math.max(orcOcupCent, custosEmProjecaoCent);
   const custoPorPaxCent =
     paxOcup > 0 ? Math.round(custoFinalProjCent / paxOcup) : 0;
 
@@ -569,7 +578,7 @@ export async function buildPainelFinanceiroExcursaoData(
     cortesias_e_gratuitos: courtesyPassengers,
     custos_etapa_previsto: fromCentavos(custosEtapaPrevistosCent),
     custos_etapa_contratado: fromCentavos(custosEtapaContratadosCent),
-    custos_etapa_incorridos: fromCentavos(custosRealizadosCent),
+    custos_etapa_incorridos: fromCentavos(custosEtapaIncorridosCent),
     custo_fixo_previsto: fromCentavos(custoFixoPrevCent),
     custo_variavel_unitario: fromCentavos(custoVarUnitCent),
     orcamento_atualizado_meta: fromCentavos(orcMetaCent),
@@ -1715,7 +1724,8 @@ export async function salvarCustoExcursao(
     }
   }
   const stageOrder = { PREVISTO: 0, CONTRATADO: 1, INCORRIDO: 2 } as const;
-  const nextStage = payload.etapa_custo || existingCost?.etapa_custo || (realizadoCent > 0 ? 'INCORRIDO' : 'PREVISTO');
+  const legacyExistingStage = existingCost?.etapa_custo || (Number(existingCost?.valor_realizado_centavos || 0) > 0 ? 'INCORRIDO' : 'PREVISTO');
+  const nextStage = payload.etapa_custo || legacyExistingStage || (realizadoCent > 0 ? 'INCORRIDO' : 'PREVISTO');
   if (!(nextStage in stageOrder)) throw new OdysseyServiceError('ETAPA_CUSTO_INVALIDA', 'Etapa do custo inválida.');
   if (existingCost?.etapa_custo && stageOrder[nextStage] < stageOrder[existingCost.etapa_custo]) {
     throw new OdysseyServiceError('TRANSICAO_CUSTO_INVALIDA', 'A etapa do custo não pode retroceder. Faça um ajuste auditado.');
