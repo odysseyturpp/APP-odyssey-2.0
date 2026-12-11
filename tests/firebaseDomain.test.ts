@@ -879,6 +879,7 @@ async function runTests(): Promise<void> {
         chave_idempotencia: 'est-excesso-1',
         valor_estorno: 201,
         motivo_estorno: 'Tentativa acima do saldo estornável',
+        forma_devolucao: 'PIX',
       }),
       'ESTORNO_EXCEDE_PAGAMENTO',
       'Estorno acumulado não pode exceder o pagamento'
@@ -890,12 +891,14 @@ async function runTests(): Promise<void> {
         chave_idempotencia: 'est-concorrente-a',
         valor_estorno: 125,
         motivo_estorno: 'Estorno concorrente A',
+        forma_devolucao: 'PIX',
       }),
       client.estornarPagamento({
         id_pagamento: pagId,
         chave_idempotencia: 'est-concorrente-b',
         valor_estorno: 125,
         motivo_estorno: 'Estorno concorrente B',
+        forma_devolucao: 'PIX',
       }),
     ]);
     assertEqual(
