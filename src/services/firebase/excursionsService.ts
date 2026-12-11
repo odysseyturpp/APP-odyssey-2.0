@@ -431,30 +431,29 @@ export async function buildPainelFinanceiroExcursaoData(
   const orcOcupCent = economics.custo_total_cenario_centavos;
 
   const activeDespesas = despesas.filter((d) => d.status_pagamento !== 'CANCELADA');
-  const custosComDespesaVinculada = new Set(activeDespesas.map((d) => String(d.id_custo_planejado || '')).filter(Boolean));
-  const custosSemDespesaVinculada = activeCustos.filter((c) => !custosComDespesaVinculada.has(c.id));
-  const etapaEfetiva = (c: CustoDoc) => c.etapa_custo || (Number(c.valor_realizado_centavos || 0) > 0 ? 'INCORRIDO' : 'PREVISTO');
-  const custosEtapaPrevistosCent = custosSemDespesaVinculada.filter((c) => etapaEfetiva(c) === 'PREVISTO').reduce((s, c) => s + Number(c.valor_centavos || 0), 0);
-  const custosEtapaContratadosCent = custosSemDespesaVinculada.filter((c) => etapaEfetiva(c) === 'CONTRATADO').reduce((s, c) => s + Number(c.valor_contratado_centavos ?? c.valor_centavos ?? 0), 0);
-  const custosEtapaIncorridosCent = despIncorridasCent + custosSemDespesaVinculada.filter((c) => etapaEfetiva(c) === 'INCORRIDO').reduce((s, c) => s + Number(c.valor_realizado_centavos ?? c.valor_centavos ?? 0), 0);
-  const custosEmProjecaoCent = custosEtapaPrevistosCent + custosEtapaContratadosCent + custosEtapaIncorridosCent;
   const despIncorridasCent = activeDespesas.reduce(
     (sum, d) => sum + Number(d.valor_real_centavos || 0),
     0
   );
-  // Uma despesa vinculada substitui o realizado manual do custo planejado.
-  // Custos sem despesa vinculada usam valor_realizado_centavos como fonte do realizado.
+  // Despesa vinculada substitui o realizado manual do custo planejado.
   const custosComDespesaVinculada = new Set(
-    activeDespesas
-      .map((d) => String(d.id_custo_planejado || ''))
-      .filter(Boolean)
+    activeDespesas.map((d) => String(d.id_custo_planejado || '')).filter(Boolean)
   );
-  const custosRealizadosSemDespesaCent = activeCustos.reduce(
-    (sum, c) =>
-      sum +
-      (custosComDespesaVinculada.has(c.id)
-        ? 0
-        : Number(c.valor_realizado_centavos || 0)),
+  const custosSemDespesaVinculada = activeCustos.filter((c) => !custosComDespesaVinculada.has(c.id));
+  const etapaEfetiva = (c: CustoDoc) =>
+    c.etapa_custo || (Number(c.valor_realizado_centavos || 0) > 0 ? 'INCORRIDO' : 'PREVISTO');
+  const custosEtapaPrevistosCent = custosSemDespesaVinculada
+    .filter((c) => etapaEfetiva(c) === 'PREVISTO')
+    .reduce((s, c) => s + Number(c.valor_centavos || 0), 0);
+  const custosEtapaContratadosCent = custosSemDespesaVinculada
+    .filter((c) => etapaEfetiva(c) === 'CONTRATADO')
+    .reduce((s, c) => s + Number(c.valor_contratado_centavos ?? c.valor_centavos ?? 0), 0);
+  const custosEtapaIncorridosCent = despIncorridasCent + custosSemDespesaVinculada
+    .filter((c) => etapaEfetiva(c) === 'INCORRIDO')
+    .reduce((s, c) => s + Number(c.valor_realizado_centavos ?? c.valor_centavos ?? 0), 0);
+  const custosEmProjecaoCent = custosEtapaPrevistosCent + custosEtapaContratadosCent + custosEtapaIncorridosCent;
+  const custosRealizadosSemDespesaCent = custosSemDespesaVinculada.reduce(
+    (sum, c) => sum + Number(c.valor_realizado_centavos || 0),
     0
   );
   const custosRealizadosCent = despIncorridasCent + custosRealizadosSemDespesaCent;
