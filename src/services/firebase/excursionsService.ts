@@ -1273,7 +1273,7 @@ export async function criarExcursao(
       acao: 'CRIAR_EXCURSAO',
       aba_entidade: 'EXCURSOES',
       id_entidade: excId,
-      motivo: `${codigo} - `${titulo}`,
+      motivo: `${codigo} - ${titulo}`,
       dados_depois: excDoc,
     });
   });
