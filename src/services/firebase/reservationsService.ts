@@ -924,14 +924,14 @@ export async function gerarManifestoAnttDetalhado(
       store.listDocsAll<ReservaDoc>('reservas', {
         filters: [{ field: 'id_excursao', op: '==', value: id_excursao }],
       }),
-      store.listDocs<Record<string, unknown>>('passageiros', { limitCount: 500 }),
+      store.listDocsAll<Record<string, unknown>>('passageiros'),
       canFullDoc
         ? store.listDocsAll<Record<string, unknown>>('passageiros_sensivel')
         : Promise.resolve([]),
       store.listDocsAll<Record<string, unknown>>('embarques', {
         filters: [{ field: 'id_excursao', op: '==', value: id_excursao }],
       }),
-      store.listDocs<Record<string, unknown>>('pontos_embarque', { limitCount: 300 }),
+      store.listDocsAll<Record<string, unknown>>('pontos_embarque'),
     ]);
 
   const activeResIds = new Set(
@@ -1211,7 +1211,7 @@ export async function listarListaEspera(
         ? { filters: [{ field: 'id_excursao', op: '==', value: id_excursao }] }
         : {}),
     }),
-    store.listDocs<Record<string, unknown>>('clientes', { limitCount: 500 }),
+    store.listDocsAll<Record<string, unknown>>('clientes'),
   ]);
   const cliMap = new Map(clientes.map((c) => [String(c.id), c]));
   return itens
