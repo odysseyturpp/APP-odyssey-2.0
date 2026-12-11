@@ -1645,7 +1645,37 @@ export async function criarSimulacaoOcupacao(
     throw new OdysseyServiceError('NAO_ENCONTRADO', 'Excursão não encontrada.');
   }
 
-  const pax = Math.max(0, Math.trunc(Number(payload.ocupacao_simulada_qtd)));
+  if (
+    !Number.isSafeInteger(payload.ocupacao_simulada_qtd) ||
+    payload.ocupacao_simulada_qtd < 0
+  ) {
+    throw new OdysseyServiceError(
+      'VALIDACAO_SIMULACAO',
+      'A ocupação simulada deve ser um número inteiro não negativo.'
+    );
+  }
+  if (
+    !Number.isFinite(payload.preco_simulado_passageiro) ||
+    payload.preco_simulado_passageiro < 0
+  ) {
+    throw new OdysseyServiceError(
+      'VALIDACAO_SIMULACAO',
+      'O preço simulado por passageiro deve ser maior ou igual a zero.'
+    );
+  }
+  for (const [field, value] of [
+    ['custo_fixo_referencia', payload.custo_fixo_referencia],
+    ['custo_variavel_unitario_referencia', payload.custo_variavel_unitario_referencia],
+  ] as const) {
+    if (value !== undefined && (!Number.isFinite(value) || value < 0)) {
+      throw new OdysseyServiceError(
+        'VALIDACAO_SIMULACAO',
+        `O campo ${field} deve ser maior ou igual a zero.`
+      );
+    }
+  }
+
+  const pax = payload.ocupacao_simulada_qtd;
   const precoCent = toCentavos(payload.preco_simulado_passageiro);
   let fixoCent =
     payload.custo_fixo_referencia !== undefined
