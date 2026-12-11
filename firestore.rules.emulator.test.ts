@@ -85,6 +85,131 @@ async function run() {
     }));
     await assertSucceeds(deleteDoc(doc(activeDb, 'clientes', 'cliente_novo')));
 
+    // Contrato real de gravação de uma excursão e de suas coleções auxiliares.
+    const excursionId = 'exc_rules_valid';
+    await assertSucceeds(setDoc(doc(activeDb, 'excursoes', excursionId), {
+      id: excursionId,
+      codigo_excursao: 'EXC-9001',
+      titulo: 'Excursão válida no emulador',
+      destino: 'Foz do Iguaçu',
+      uf_destino: 'PR',
+      modalidade: 'BATE_VOLTA',
+      data_saida: '2027-02-10',
+      data_retorno: '2027-02-10',
+      id_veiculo: 'veiculo_rules_valid',
+      capacidade_legal_passageiros: 10,
+      qtd_assentos_fisicos_passageiros: 10,
+      qtd_minima_viabilidade: 8,
+      qtd_base_planejada: 8,
+      preco_venda_padrao_centavos: 75000,
+      chave_idempotencia: 'rules-emulator-valid',
+      status: 'ABERTA',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    }));
+    await assertSucceeds(setDoc(doc(activeDb, '_meta_contadores', 'excursoes'), {
+      id: 'excursoes',
+      proximo_numero: 2,
+      updatedAt: serverTimestamp(),
+    }));
+    await assertSucceeds(setDoc(doc(activeDb, 'assentos', 'exc_rules_valid_ass_001'), {
+      id: 'exc_rules_valid_ass_001',
+      id_excursao: excursionId,
+      numero_assento: 1,
+      andar: 1,
+      fileira: 1,
+      posicao_layout: 'JANELA',
+      tipo_assento: 'PADRAO',
+      status_assento: 'LIVRE',
+      tipo_bloqueio: '',
+      id_reserva_atual: '',
+      id_passageiro_atual: '',
+      motivo_bloqueio: '',
+      updatedAt: serverTimestamp(),
+    }));
+    await assertSucceeds(setDoc(doc(activeDb, 'auditoria', 'aud_rules_valid'), {
+      id: 'aud_rules_valid',
+      usuario_id: 'usr_active',
+      usuario_uid: 'uid-active',
+      usuario_email: 'ativo@example.com',
+      acao: 'CRIAR_EXCURSAO',
+      aba_entidade: 'EXCURSOES',
+      id_entidade: excursionId,
+      motivo: 'EXC-9001 - Excursão válida no emulador',
+      dados_depois: '{}',
+      hash_anterior: 'TX_ATOMIC',
+      hash_atual: 'a'.repeat(64),
+      data_hora: new Date().toISOString(),
+      createdAt: serverTimestamp(),
+    }));
+    await assertSucceeds(setDoc(doc(activeDb, 'embarques', 'emb_rules_valid'), {
+      id: 'emb_rules_valid',
+      id_excursao: excursionId,
+      id_ponto_embarque: 'ponto_rules_valid',
+      ordem: 1,
+      horario_previsto: '06:00',
+      tolerancia_minutos: 10,
+      observacoes: '',
+      status: 'ATIVO',
+      updatedAt: serverTimestamp(),
+    }));
+    await assertSucceeds(setDoc(doc(activeDb, 'excursao_roteiro', 'rot_rules_valid'), {
+      id: 'rot_rules_valid',
+      id_excursao: excursionId,
+      dia_numero: 1,
+      titulo_dia: 'Chegada',
+      descricao_atividades: '',
+      horario_referencia: '10:00',
+      data_atividade: '2027-02-10',
+      hora_inicio: '10:00',
+      hora_fim: '',
+      ordem_no_dia: 1,
+      tipo_bloco: 'PASSEIO',
+      local_ou_estabelecimento: 'Foz do Iguaçu',
+      orientacoes_passageiros: '',
+      status: 'ATIVO',
+      updatedAt: serverTimestamp(),
+    }));
+    await assertSucceeds(setDoc(doc(activeDb, 'excursao_servicos', 'srv_rules_valid'), {
+      id: 'srv_rules_valid',
+      id_excursao: excursionId,
+      categoria_servico: 'PASSEIO',
+      nome_servico: 'Ingresso',
+      incluso: true,
+      valor_adicional_centavos: 0,
+      ordem_exibicao: 1,
+      observacoes: '',
+      status: 'ATIVO',
+      updatedAt: serverTimestamp(),
+    }));
+
+    await assertFails(setDoc(doc(activeDb, 'excursoes', 'exc_rules_invalid'), {
+      id: 'exc_rules_invalid',
+      codigo_excursao: 'EXC-9002',
+      titulo: 'Payload com campo extra',
+      destino: 'Aparecida',
+      data_saida: '2027-02-11',
+      capacidade_legal_passageiros: 10,
+      preco_venda_padrao_centavos: 5000,
+      status: 'ABERTA',
+      campo_nao_permitido: true,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    }));
+
+    await assertFails(setDoc(doc(inactiveDb, 'excursoes', 'exc_inactive_denied'), {
+      id: 'exc_inactive_denied',
+      codigo_excursao: 'EXC-9003',
+      titulo: 'Usuário inativo',
+      destino: 'Aparecida',
+      data_saida: '2027-02-12',
+      capacidade_legal_passageiros: 10,
+      preco_venda_padrao_centavos: 5000,
+      status: 'ABERTA',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    }));
+
     // Acesso unificado também permite administrar usuários autorizados.
     await assertSucceeds(setDoc(doc(activeDb, 'usuarios', 'usr_novo'), {
       id: 'usr_novo',
