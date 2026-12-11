@@ -70,6 +70,41 @@ async function run() {
     await seedActiveMember('uid-active', 'ativo@example.com', 'usr_active');
     await seedActiveMember('uid-inactive', 'inativo@example.com', 'usr_inactive', false);
     await seedActiveMember('uid-nonpartner', 'operacional@example.com', 'usr_nonpartner', true, 'OPERACIONAL');
+    await seedActiveMember('uid-master', 'odysseyturpp@gmail.com', 'usr_master', true, 'PROPRIETARIO_MASTER');
+    await env.withSecurityRulesDisabled(async (context) => {
+      await setDoc(doc(context.firestore(), 'sistema_bootstrap', 'master_lock'), {
+        id: 'master_lock',
+        master_uid: 'uid-master',
+        master_user_id: 'usr_master',
+        master_email: 'odysseyturpp@gmail.com',
+        initialized_at: new Date().toISOString(),
+        createdAt: new Date(),
+      });
+    });
+
+    const masterDb = env.authenticatedContext('uid-master', {
+      email: 'odysseyturpp@gmail.com',
+      email_verified: true,
+    }).firestore();
+
+    await assertSucceeds(setDoc(doc(masterDb, 'usuarios', 'usr_partner_new'), {
+      id: 'usr_partner_new',
+      username: 'socio_novo',
+      nome_completo: 'Sócio Novo',
+      email: 'socio@example.com',
+      perfil: 'SOCIO',
+      permissoes: ['*'],
+      permissoes_extras: [],
+      permissoes_customizadas_json: '{}',
+      ativo: true,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    }));
+    await assertSucceeds(updateDoc(doc(masterDb, 'usuarios', 'usr_partner_new'), {
+      nome_completo: 'Sócio Atualizado',
+      updatedAt: serverTimestamp(),
+    }));
+    await assertSucceeds(deleteDoc(doc(masterDb, 'usuarios', 'usr_partner_new')));
 
     const activeDb = env.authenticatedContext('uid-active', {
       email: 'ativo@example.com',
@@ -116,16 +151,6 @@ async function run() {
     }));
 
     // A trava de bootstrap continua imutável mesmo para membro ativo.
-    await env.withSecurityRulesDisabled(async (context) => {
-      await setDoc(doc(context.firestore(), 'sistema_bootstrap', 'master_lock'), {
-        id: 'master_lock',
-        master_uid: 'uid-active',
-        master_user_id: 'usr_active',
-        master_email: 'odysseyturpp@gmail.com',
-        initialized_at: new Date().toISOString(),
-        createdAt: new Date(),
-      });
-    });
     await assertFails(deleteDoc(doc(activeDb, 'sistema_bootstrap', 'master_lock')));
     await assertFails(updateDoc(doc(activeDb, 'sistema_bootstrap', 'master_lock'), {
       master_uid: 'uid-attacker',
