@@ -572,7 +572,7 @@ export async function buildPainelFinanceiroExcursaoData(
   const allPags =
     resIds.size > 0
       ? (
-          await store.listDocs<PagamentoDoc>('pagamentos', { limitCount: 1000 })
+          await store.listDocsAll<PagamentoDoc>('pagamentos')
         ).filter((p) => p.tipo_origem === 'RESERVA' && resIds.has(p.id_origem))
       : [];
 
@@ -581,9 +581,7 @@ export async function buildPainelFinanceiroExcursaoData(
   );
   const allEstornos =
     validPags.length > 0
-      ? await store.listDocs<EstornoDoc>('estornos_pagamentos', {
-          limitCount: 500,
-        })
+      ? await store.listDocsAll<EstornoDoc>('estornos_pagamentos')
       : [];
   const pagIdSet = new Set(validPags.map((p) => p.id));
   const estornosRel = allEstornos.filter((e) => pagIdSet.has(e.id_pagamento));
@@ -688,13 +686,13 @@ export async function listarExcursoes(
   await requireAuthenticatedActor(store, 'excursoes:ler');
   const [excursoes, veiculos, assentos, reservas, resPax, embarques, pontos] =
     await Promise.all([
-      store.listDocs<ExcursaoDoc>('excursoes', { limitCount: 400 }),
-      store.listDocs<VeiculoRegistro>('veiculos', { limitCount: 300 }),
-      store.listDocs<AssentoDoc>('assentos', { limitCount: 3000 }),
-      store.listDocs<ReservaDoc>('reservas', { limitCount: 1500 }),
-      store.listDocs<ReservaPassageiroDoc>('reserva_passageiros', { limitCount: 2500 }),
-      store.listDocs<Record<string, unknown>>('embarques', { limitCount: 1000 }),
-      store.listDocs<PontoEmbarqueRegistro>('pontos_embarque', { limitCount: 300 }),
+      store.listDocsAll<ExcursaoDoc>('excursoes'),
+      store.listDocsAll<VeiculoRegistro>('veiculos'),
+      store.listDocsAll<AssentoDoc>('assentos'),
+      store.listDocsAll<ReservaDoc>('reservas'),
+      store.listDocsAll<ReservaPassageiroDoc>('reserva_passageiros'),
+      store.listDocsAll<Record<string, unknown>>('embarques'),
+      store.listDocsAll<PontoEmbarqueRegistro>('pontos_embarque'),
     ]);
 
   const veiculoMap = new Map(veiculos.map((v) => [v.id, v]));
@@ -793,21 +791,17 @@ export async function detalharExcursao(
     exc.id_veiculo
       ? store.getDoc<VeiculoRegistro>('veiculos', exc.id_veiculo)
       : Promise.resolve(null),
-    store.listDocs<AssentoDoc>('assentos', {
+    store.listDocsAll<AssentoDoc>('assentos', {
       filters: [{ field: 'id_excursao', op: '==', value: id_excursao }],
-      limitCount: 300,
     }),
-    store.listDocs<Record<string, unknown>>('excursao_roteiro', {
+    store.listDocsAll<Record<string, unknown>>('excursao_roteiro', {
       filters: [{ field: 'id_excursao', op: '==', value: id_excursao }],
-      limitCount: 200,
     }),
-    store.listDocs<Record<string, unknown>>('excursao_servicos', {
+    store.listDocsAll<Record<string, unknown>>('excursao_servicos', {
       filters: [{ field: 'id_excursao', op: '==', value: id_excursao }],
-      limitCount: 200,
     }),
-    store.listDocs<Record<string, unknown>>('embarques', {
+    store.listDocsAll<Record<string, unknown>>('embarques', {
       filters: [{ field: 'id_excursao', op: '==', value: id_excursao }],
-      limitCount: 100,
     }),
     store.listDocs<PontoEmbarqueRegistro>('pontos_embarque', { limitCount: 300 }),
     store.listDocsAll<ReservaDoc>('reservas', {
@@ -816,8 +810,8 @@ export async function detalharExcursao(
     store.listDocsAll<ReservaPassageiroDoc>('reserva_passageiros', {
       filters: [{ field: 'id_excursao', op: '==', value: id_excursao }],
     }),
-    store.listDocs<Record<string, unknown>>('clientes', { limitCount: 500 }),
-    store.listDocs<Record<string, unknown>>('passageiros', { limitCount: 500 }),
+    store.listDocsAll<Record<string, unknown>>('clientes'),
+    store.listDocsAll<Record<string, unknown>>('passageiros'),
     canFinance || canSim
       ? store.listDocsAll<CustoDoc>('custos', {
           filters: [{ field: 'id_excursao', op: '==', value: id_excursao }],
@@ -829,9 +823,8 @@ export async function detalharExcursao(
         })
       : Promise.resolve([] as DespesaDoc[]),
     canSim
-      ? store.listDocs<Record<string, unknown>>('simulacoes_ocupacao', {
+      ? store.listDocsAll<Record<string, unknown>>('simulacoes_ocupacao', {
           filters: [{ field: 'id_excursao', op: '==', value: id_excursao }],
-          limitCount: 100,
         })
       : Promise.resolve([] as Array<Record<string, unknown>>),
   ]);
@@ -2171,9 +2164,8 @@ export async function criarSimulacaoOcupacao(
       : undefined;
 
   if (fixoCent === undefined || varUnitCent === undefined) {
-    const custos = await store.listDocs<CustoDoc>('custos', {
+    const custos = await store.listDocsAll<CustoDoc>('custos', {
       filters: [{ field: 'id_excursao', op: '==', value: exc.id }],
-      limitCount: 200,
     });
     const basePlanejada = Math.max(
       1,
