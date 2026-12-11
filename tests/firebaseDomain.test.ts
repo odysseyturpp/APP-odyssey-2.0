@@ -570,6 +570,66 @@ async function runTests(): Promise<void> {
         ? (rA.value as { reserva: { id: string } })
         : (rB as PromiseFulfilledResult<{ reserva: { id: string } }>).value;
 
+    // Duas vendas em assentos diferentes disputam a última vaga legal.
+    const capacityExc = await client.criarExcursao({
+      titulo: 'Teste concorrência capacidade legal',
+      destino: 'Santos',
+      modalidade: 'BATE_VOLTA',
+      data_saida: '2026-08-18',
+      data_retorno: '2026-08-18',
+      id_veiculo: veic.id,
+      capacidade_legal_passageiros: 1,
+      qtd_base_planejada: 1,
+      preco_venda_padrao: 100,
+      status: 'ABERTA',
+    });
+    const capacityDetail = await client.detalharExcursao(capacityExc.excursao.id);
+    const capacityBoarding = await client.salvarEmbarquesExcursao({
+      id_excursao: capacityExc.excursao.id,
+      itens: [{ id_ponto_embarque: ponto.id, ordem_parada: 1, horario_previsto: '06:00' }],
+    });
+    const capacityBoardingId = String((capacityBoarding.itens as Array<{ id: string }>)[0].id);
+    const capacityAttempts = await Promise.allSettled([
+      client.criarPreReserva({
+        id_excursao: capacityExc.excursao.id,
+        id_cliente: cli1.id,
+        passageiros: [{ id_passageiro: pax1.id, id_assento: capacityDetail.assentos[0].id, id_embarque: capacityBoardingId }],
+      }),
+      client.criarPreReserva({
+        id_excursao: capacityExc.excursao.id,
+        id_cliente: cli2.id,
+        passageiros: [{ id_passageiro: pax2.id, id_assento: capacityDetail.assentos[1].id, id_embarque: capacityBoardingId }],
+      }),
+    ]);
+    assertEqual(capacityAttempts.filter((r) => r.status === 'fulfilled').length, 1, 'Só uma reserva vence a última vaga legal mesmo com assentos distintos');
+    assertEqual(capacityAttempts.filter((r) => r.status === 'rejected').length, 1, 'A segunda reserva concorrente respeita o contador atômico de capacidade');
+
+    const cliColo = await client.salvarCliente({
+      nome_completo: 'Criança de colo',
+      cpf_numero: '77788899900',
+      telefone_whatsapp: '11988883333',
+    });
+    const paxColo = await client.salvarPassageiro({
+      id_cliente_pessoa: cliColo.id,
+      nome_completo: 'Criança de colo',
+      documento_tipo: 'CERTIDAO_NASCIMENTO',
+      data_nascimento: '2025-01-01',
+    });
+    const lapChildReservation = await client.criarPreReserva({
+      id_excursao: capacityExc.excursao.id,
+      id_cliente: cliColo.id,
+      passageiros: [{
+        id_passageiro: paxColo.id,
+        id_embarque: capacityBoardingId,
+        categoria_tarifa: 'CRIANCA_COLO',
+        ocupa_assento: false,
+        conta_capacidade_legal: false,
+        gera_custo_variavel: false,
+        valor_individual: 0,
+      }],
+    });
+    assert(Boolean((lapChildReservation as { reserva?: { id?: string } }).reserva?.id), 'Criança de colo sem assento pode ser registrada sem consumir capacidade legal quando marcada como isenta');
+
     // Reserva duplicada para o mesmo passageiro na mesma excursão deve falhar
     await expectErrorCode(
       () =>
