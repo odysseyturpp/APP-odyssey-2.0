@@ -1502,7 +1502,7 @@ service cloud.firestore {
           incoming().diff(existing()).affectedKeys().hasOnly([
             'razao_social_ou_nome', 'nome_fantasia', 'tipo_pessoa',
             'documento_mascarado', 'categoria', 'telefone_principal', 'email',
-            'cidade_uf', 'observacoes', 'status', 'agenda_revision', 'updatedAt'
+            'cidade_uf', 'observacoes', 'status', 'updatedAt'
           ])
         );
 
@@ -1567,7 +1567,7 @@ service cloud.firestore {
             'capacidade_legal_passageiros', 'qtd_assentos_fisicos_passageiros',
             'qtd_assentos_tripulacao_cabine', 'qtd_andares', 'layout_mapa_json',
             'possui_ar_condicionado', 'possui_sanitario', 'possui_wifi', 'placa',
-            'observacoes', 'status', 'updatedAt'
+            'observacoes', 'status', 'agenda_revision', 'updatedAt'
           ])
         );
       allow delete: if isActiveMember();
