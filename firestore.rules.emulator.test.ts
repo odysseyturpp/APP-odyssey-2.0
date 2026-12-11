@@ -253,9 +253,33 @@ async function run() {
       email_verified: false,
     }).firestore();
     await assertFails(getDoc(doc(unverifiedDb, 'clientes', 'cliente_existente')));
+    await assertFails(setDoc(doc(unverifiedDb, 'excursoes', 'exc_unverified_denied'), {
+      id: 'exc_unverified_denied',
+      codigo_excursao: 'EXC-9004',
+      titulo: 'E-mail não verificado',
+      destino: 'Aparecida',
+      data_saida: '2027-02-13',
+      capacidade_legal_passageiros: 10,
+      preco_venda_padrao_centavos: 5000,
+      status: 'ABERTA',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    }));
 
     const anonymousDb = env.unauthenticatedContext().firestore();
     await assertFails(getDoc(doc(anonymousDb, 'clientes', 'cliente_existente')));
+    await assertFails(setDoc(doc(anonymousDb, 'excursoes', 'exc_anonymous_denied'), {
+      id: 'exc_anonymous_denied',
+      codigo_excursao: 'EXC-9005',
+      titulo: 'Sessão anônima',
+      destino: 'Aparecida',
+      data_saida: '2027-02-14',
+      capacidade_legal_passageiros: 10,
+      preco_venda_padrao_centavos: 5000,
+      status: 'ABERTA',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    }));
 
     console.log('OK: emulador Firestore confirmou acesso unificado, CRUD operacional, gestão de usuários e bloqueios de segurança.');
   } finally {
