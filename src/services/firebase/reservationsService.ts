@@ -45,6 +45,7 @@ interface ReservaDoc {
   condicao_comercial?: string;
   regra_cancelamento_aplicada?: string;
   valor_multa_retida_centavos?: number;
+  valor_devolucao_pendente_centavos?: number;
   status_reserva: string;
   status_financeiro: string;
   expira_em?: string;
@@ -1067,14 +1068,25 @@ async function encerrarReservaComEstado(
       res.valor_liquido_centavos,
       Math.max(0, toCentavos(options.valorMultaReais ?? 0))
     );
+    const pagoNaDataDoEncerramento = Math.max(0, Number(res.valor_pago_centavos || 0));
+    const devolucaoPendenteCent = Math.max(0, pagoNaDataDoEncerramento - multaCent);
+    const multaPendenteCent = Math.max(0, multaCent - pagoNaDataDoEncerramento);
+    const statusFinanceiro =
+      devolucaoPendenteCent > 0
+        ? 'DEVOLUCAO_PENDENTE'
+        : multaPendenteCent > 0
+          ? pagoNaDataDoEncerramento > 0 ? 'PARCIAL' : 'PENDENTE'
+          : 'QUITADA';
 
     const ts = store.serverTimestampValue();
     await tx.updateDoc('reservas', res.id, {
       status_reserva: targetStatus,
       regra_cancelamento_aplicada: cleanText(options.regra, 80),
       valor_multa_retida_centavos: multaCent,
+      valor_devolucao_pendente_centavos: devolucaoPendenteCent,
       motivo_cancelamento: cleanText(options.motivo, 300),
-      saldo_pendente_centavos: 0,
+      saldo_pendente_centavos: multaPendenteCent,
+      status_financeiro: statusFinanceiro,
       updatedAt: ts,
     });
 
