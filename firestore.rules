@@ -112,7 +112,14 @@ service cloud.firestore {
           (!('ativo' in currentUserDoc()) && ('status' in currentUserDoc()) && currentUserDoc().status == 'ATIVO')
         ) &&
         currentUserDoc().email.lower() == authEmailLower() &&
-        currentUserDoc().perfil in ['PROPRIETARIO_MASTER', 'SOCIO']
+        (
+          currentUserDoc().perfil in ['PROPRIETARIO_MASTER', 'SOCIO'] ||
+          (
+            authEmailLower() == 'odysseyturpp@gmail.com' &&
+            masterLockExists() &&
+            masterLockData().master_uid == request.auth.uid
+          )
+        )
       );
     }
 
@@ -131,7 +138,6 @@ service cloud.firestore {
 
     function isMasterOwner() {
       return isActiveMember() &&
-        currentPerfil() == 'PROPRIETARIO_MASTER' &&
         authEmailLower() == 'odysseyturpp@gmail.com' &&
         (
           !masterLockExists() ||
